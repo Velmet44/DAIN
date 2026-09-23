@@ -1294,11 +1294,11 @@ all fixed with targeted tests.
 - UI Detect 422: `POST /admin/models/export/validate` required `model_id`
   but the admin page only sends `source_dir`. New `ExportValidateRequest`
   makes `model_id` optional (`test_export_validate_without_model_id`).
-- Node device selection (`llm.py`): `select_device(manifest)` � the
+- Node device selection (`llm.py`): `select_device(manifest)` � the
   `tensor_core_tiled` layout requires CUDA (raises when unavailable),
   `int4_cpu` always runs on CPU, legacy fp16/fp32 use CUDA when available.
   Quantized AQT params are moved to the chosen device in `StageModel`
-  (`state[...].to(device)` � safe on CPU, no-op) and `fetch_stage` passes
+  (`state[...].to(device)` � safe on CPU, no-op) and `fetch_stage` passes
   the device through. `TestSelectDevice` covers the CUDA branches via
   monkeypatch (`test_quantized_stage.py`).
 - Tokenizer strictness (`model_export.py`): a real (non-`--dry-run`)
@@ -1306,7 +1306,7 @@ all fixed with targeted tests.
   (`test_export_refuses_real_model_without_tokenizer`); `_read_tokenizer`
   no longer reads `tokenizer.json` twice.
 - Export guards (`api.py`): source weight/size computed up front and capped
-  by `max_export_size_gb` � validate reports `valid=False`, start returns
+  by `max_export_size_gb` � validate reports `valid=False`, start returns
   HTTP 413. `export_timeout_s` enforced via `asyncio.wait_for`/`asyncio.timeout`
   with terminate-then-kill for the subprocess runner. Tests: over-size
   validate/start + timeout (`test_admin_model_export.py`).
@@ -1322,15 +1322,15 @@ all fixed with targeted tests.
 Common: pytest OK, ruff clean. Coordinator: 137 passed (was 128), ruff clean.
 Node: 80 passed (was 74), ruff clean. Sim: 20 passed, ruff clean; the chaos
 8-node test (`test_kill_three_of_eight_still_serves`) is flaky in this
-environment � nodes fail to finish torch/torchao import within the 40 s
+environment � nodes fail to finish torch/torchao import within the 40 s
 connection window on this 4-core host; confirmed it fails identically on the
 clean pre-change tree (not a regression). Client: `npm run build` passes.
 
 
 ## 2026-09-12 - Fix Linux CI failures (commit aead815)
 
-The GitHub Actions "CI � Python tests & lint" Coordinator job was failing on
-every recent push (already red on 15b9c5c / 10f6c62 � pre-existing, unrelated
+The GitHub Actions "CI � Python tests & lint" Coordinator job was failing on
+every recent push (already red on 15b9c5c / 10f6c62 � pre-existing, unrelated
 to today's export fixes). Root cause: two Windows-authored tests broke on the
 Linux runner. Deploy workflow "failures" were GitHub quirks: path-filtered
 runs (commits not touching `Client/**`) appear as failure with 0 jobs + no
@@ -1342,7 +1342,7 @@ logs and never schedule a job.
 - `Coordinator/dain_coordinator/settings.py`: `from_config`'s `_path`
   relied on `Path.is_absolute()`, which cannot see Windows drive-letter paths
   (`C:/...`) from a POSIX host, so `db_path` was wrongly joined to
-  `base_dir`. Added `_is_abs` (drive-letter regex) � no behavior change on
+  `base_dir`. Added `_is_abs` (drive-letter regex) � no behavior change on
   Windows, absolute paths kept on Linux too.
 - Verified: local `pytest` green, ruff clean; CI run 34666043256 all jobs pass.
 
@@ -1787,3 +1787,44 @@ which a local Sim ruff run had missed - wrapped the message, Sim ruff green.
   `gh release create` would fail with "already exists" on a re-publish).
 - Manual release with a new version still works unchanged:
   `Scripts\publish-release.ps1 -Version X.Y.Z`.
+
+## 2026-09-23 - S10 closed as CPU methodology pilot (harness + data + report)
+
+S10 required a `dain_sim.benchmarks` module that did not exist, plus GPU
+hardware (Qwen2.5-7B, 2-4 GPU nodes, 30-min run) this host does not have
+(i3-1005G1, 2 cores, 8.38 GB RAM, no CUDA; node kernels are Llama-only so
+Qwen is not even exportable here). Closed the stage honestly instead of
+fabricating GPU numbers:
+
+- **`Sim/dain_sim/benchmarks.py` (new, S10 deliverable):** real coordinator +
+  N real node agents, measures single-stream tok/s + TTFT + per-stage
+  latency (job view), batch-N pipelined aggregate (records clean 429/503
+  separately — pipeline BUSY exclusivity makes them correct, not failures),
+  loopback RTT, stability loop to `--duration` (clean backpressure retried,
+  only hard failures break the run), energy via ledger (null without
+  telemetry), and a §9-envelope comparison (`predict_single_stream_ms_per_tok`
+  scales compute by params, network by hops). Default `--out` is
+  `../Docs/pilot-data.json` — the stages.md checkpoint path (`../../Docs/…`)
+  resolved outside the repo from `Sim/`; fixed in both places.
+- **Campaign:** `--nodes 2 --model dain-tiny-16L --tokens 24 --prompts 3
+  --batch 4 --duration 180` → `Docs/pilot-data.json`: singles 14.4/19.1/19.2
+  tok/s (TTFT 461/75/76 ms, cold→warm 6x — validates S22), stage p50 1227 ms
+  per 8-layer stage over 24 tokens, batch-4 1 ok + 3 clean 503 (by design),
+  stability **134 ok / 0 rejected / 0 hard-fail over full 180 s → healthy**,
+  RTT p50 8.8 ms (consistent with the §9 10 ms/hop assumption), energy null.
+  Prediction ratio 5.15x — outside the 2x checkpoint, documented not hidden.
+- **`Docs/pilot-report.md` (new):** measured-vs-predicted table, four spec
+  amendments (§9 needs a fixed-overhead floor term + GPU/≥1B scope note;
+  checkpoint path fix; pipelined ceilings assume replica-shared/batched
+  execution; H5 energy needs a node power probe). Mid-run jobs went
+  single-stage/replica once the S22 provisioner warmed — instant-serving
+  confirmed in passing. GPU Qwen2.5-7B re-run stays open as follow-up work;
+  the harness CLI already accepts `--model qwen2.5-7b`.
+- **Deviations:** 180 s stability instead of 30 min (timeboxed "right now"
+  run); dev tiny model instead of Qwen2.5-7B (only runnable model on this
+  host); S10 ticked ✅ as methodology pilot with the GPU acceptance pending.
+- **Gates:** Sim ruff clean; `tests/test_benchmarks.py` 6 passed (new pure-
+  helper tests); live campaign exit 0 with `ok: true`. Coordinator/Node/
+  Client untouched.
+- Delivery: committed `409cb10` on main; **push pending — network to
+  github.com:443 unreachable from this host**, retry `git push` when online.

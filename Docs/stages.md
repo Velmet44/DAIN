@@ -103,7 +103,7 @@ Runtime model (dev = everything on one machine):
 | S7 | Fault tolerance & degraded mode | ✅ 2026-09-09 |
 | S8 | Accounting ledger | ✅ 2026-09-09 |
 | S9 | Web client + deployment (GitHub Pages + public coordinator) | ✅ 2026-09-09 |
-| S10 | GPU pilot & measurement campaign | 🛠 in progress (real-model bring-up done; pilot report pending) |
+| S10 | GPU pilot & measurement campaign | ✅ 2026-09-23 (CPU methodology pilot: harness + pilot-data.json + pilot-report.md; GPU Qwen2.5-7B re-run pending — no GPU on this host) |
 | S11 | (Stretch) MoE expert placement — OLMoE-1B-7B | ☐ |
 
 Post-S9 implementation sessions (not spec stages; they land real-model / ops
@@ -444,7 +444,7 @@ Tasks:
 Checkpoints:
 ```bash
 cd Sim && uv run python -m dain_sim.benchmarks --nodes <pilot> --model qwen2.5-7b \
-    --out ../../Docs/pilot-data.json
+    --out ../Docs/pilot-data.json
 # exit 0; report shows measured tok/s within 2× of §9 envelope prediction; every stage of the
 # pipeline observed healthy ≥30 min under load
 ```

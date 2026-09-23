@@ -1,0 +1,166 @@
+{
+  "started_at": "2026-09-23T13:10:05",
+  "env": {
+    "host": "DESKTOP-2RFHTDL",
+    "cpu": "Intel64 Family 6 Model 126 Stepping 5, GenuineIntel",
+    "arch": "AMD64",
+    "ram_gb": 8.38,
+    "cuda": false,
+    "torch": "2.14.0+cpu",
+    "os": "Windows 11"
+  },
+  "config": {
+    "nodes": 2,
+    "model_id": "dain-tiny-16L",
+    "params_b": 0.02,
+    "tokens": 24,
+    "prompts": 3,
+    "batch": 4,
+    "duration_s": 180.0
+  },
+  "rtt_loopback_ms": {
+    "samples": 20,
+    "p50_ms": 8.819,
+    "p99_ms": 23.091,
+    "min_ms": 5.405
+  },
+  "single_stream": [
+    {
+      "status": 200,
+      "job_id": "32e84a99c872",
+      "tokens": 24,
+      "total_s": 1.666,
+      "ttft_s": 0.461,
+      "tok_per_s": 14.403,
+      "decode_tok_per_s": 20.26,
+      "mean_gap_ms": 51.505,
+      "state": "completed",
+      "stages": [
+        {
+          "stage_idx": 0,
+          "node_id": "node-00",
+          "layer_start": 0,
+          "layer_end": 7,
+          "latency_ms": 1630.38
+        },
+        {
+          "stage_idx": 1,
+          "node_id": "node-01",
+          "layer_start": 8,
+          "layer_end": 15,
+          "latency_ms": 1630.38
+        }
+      ],
+      "finish": "length"
+    },
+    {
+      "status": 200,
+      "job_id": "5cca3183668a",
+      "tokens": 24,
+      "total_s": 1.256,
+      "ttft_s": 0.075,
+      "tok_per_s": 19.114,
+      "decode_tok_per_s": 20.695,
+      "mean_gap_ms": 50.423,
+      "state": "completed",
+      "stages": [
+        {
+          "stage_idx": 0,
+          "node_id": "node-00",
+          "layer_start": 0,
+          "layer_end": 7,
+          "latency_ms": 1227.43
+        },
+        {
+          "stage_idx": 1,
+          "node_id": "node-01",
+          "layer_start": 8,
+          "layer_end": 15,
+          "latency_ms": 1227.43
+        }
+      ],
+      "finish": "length"
+    },
+    {
+      "status": 200,
+      "job_id": "6bbdf173ad7b",
+      "tokens": 24,
+      "total_s": 1.25,
+      "ttft_s": 0.076,
+      "tok_per_s": 19.194,
+      "decode_tok_per_s": 20.968,
+      "mean_gap_ms": 49.764,
+      "state": "completed",
+      "stages": [
+        {
+          "stage_idx": 0,
+          "node_id": "node-00",
+          "layer_start": 0,
+          "layer_end": 7,
+          "latency_ms": 1208.69
+        },
+        {
+          "stage_idx": 1,
+          "node_id": "node-01",
+          "layer_start": 8,
+          "layer_end": 15,
+          "latency_ms": 1208.69
+        }
+      ],
+      "finish": "length"
+    }
+  ],
+  "stage_latency_ms": {
+    "count": 6,
+    "p50_ms": 1227.43,
+    "p99_ms": 1630.38,
+    "min_ms": 1208.69
+  },
+  "max_hops": 1,
+  "pipelined": {
+    "batch": 4,
+    "ok": 1,
+    "clean_rejected": 3,
+    "tokens": 24,
+    "wall_s": 1.938,
+    "agg_tok_per_s": 12.384,
+    "ref_batch8_tok_per_s": 1700.0,
+    "details": [
+      {
+        "status": 200,
+        "state": "completed"
+      },
+      {
+        "status": 503,
+        "state": null
+      },
+      {
+        "status": 503,
+        "state": null
+      },
+      {
+        "status": 503,
+        "state": null
+      }
+    ]
+  },
+  "stability": {
+    "duration_s": 180.0,
+    "ok": 134,
+    "clean_rejected": 0,
+    "hard_fail": {},
+    "healthy": true
+  },
+  "energy": {
+    "kwh_per_1k_tokens": null,
+    "note": "no power telemetry"
+  },
+  "prediction": {
+    "ref": "spec \u00a79: 112 ms/tok single-stream (7.6B, 8x3060, 7 hops)",
+    "pred_ms_per_tok": 10.111,
+    "meas_ms_per_tok": 52.1,
+    "ratio_meas_pred": 5.153,
+    "within_2x": false
+  },
+  "ok": true
+}
