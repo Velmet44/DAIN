@@ -65,7 +65,7 @@ script. Therefore:
    from a clean clone. If your change adds a setup step, wire it into bootstrap — do
    not leave setup knowledge only in a chat message or a README aside.
 5. **Cross-platform awareness.** Shell scripts are Windows PowerShell and/or POSIX sh;
-   Python is 3.12 pinned via `.python-version`. Avoid platform-only assumptions unless
+   Python is 3.13 pinned via `.python-version`. Avoid platform-only assumptions unless
    the platform-specific script layout already makes them (`.ps1` vs `.sh` pairs).
 
 ## 4. Delivery (finish what you start)

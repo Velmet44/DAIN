@@ -1993,3 +1993,54 @@ Client tsc+vite build green on Node 24; yamllint clean; the local exe
 build completed. Docs-only portions (spec/README) reviewed via diff.
 Delivery: single commit for this batch; push deferred per owner
 instruction (recorded above).
+## 2026-11-28 - Audit fixes batch 2: upgrade attempts (client + Python 3.13 land; transformers 5 and torchao 0.18 reverted)
+
+Four attempts from the audit list (#13-#16), each verified before
+deciding. Push still deferred per owner instruction.
+
+- **#13 transformers 4.46.3 → 5.24.1: attempted, REVERTED.** The exact-pin
+  comment's warning held. Three compounding breakage layers: (1) v5 moved
+  Llama rope settings into a config.rope_parameters dict — the old
+  LlamaConfig(rope_theta=...) kwarg is silently dropped, so stage builds
+  would quietly use the wrong theta (fixed via a rope_compat helper +
+  read/write migration); (2) LlamaRotaryEmbedding lost its device kwarg
+  (fixed — v5's forward moves inv_freq internally); (3) after both fixes,
+  eager-attention apply_rotary_pos_emb hits a q/cos head-dim shape
+  mismatch (4 vs 16) inside transformers itself for DAIN's standalone
+  LlamaDecoderLayer stages, and pinning cfg._attn_implementation="eager"
+  does not resolve it. The stage runner is coupled to v4.46's attention/
+  rotary tensor layout; migrating is a real port of the S5 internals, not
+  a dep bump. Reverted cleanly (pyproject/lock/code restored), Node suite
+  re-verified green (97 passed). The rope_compat migration notes above are
+  the starting map for whoever attempts it properly.
+- **#14 torchao 0.10 → 0.18.0: attempted, REVERTED.** torchao.dtypes no
+  longer has Int4CPULayout (the v2 line replaced it with mslk-kernel CPU
+  int4), and DAIN's capabilities probe + export path + the coordinator's
+  placement gates key on the int4_cpu/tensor_core_tiled layout names —
+  adopting v2 is an artifact-format migration, not a pin bump. Reverted;
+  the original pyproject comment's re-evaluation condition (mslk
+  availability) still stands.
+- **#15 Client majors: LANDED (commit 58fcb0c).** vite ^8.4.0,
+  @vitejs/plugin-react ^6.3.0, typescript ^7.0.2 (native tsc),
+  react/react-dom ^19.3.1 + @types 19, marked ^18.3.0, dompurify ^3.5.0;
+  engines already >=22 from batch 1. Verified: `npm install` +
+  `tsc --noEmit` + `vite build` all green with zero source changes, and
+  `npm run e2e` boots a real 2-node cluster on the upgraded stack and
+  streams a completion: "e2e OK: 15 tokens, final=true, DONE=true,
+  nodes=2", exit 0.
+- **#16 Python 3.12 → 3.13: LANDED.** 3.14 was ruled out first: no regular
+  cp314 Windows wheel exists for tokenizers at any version (only the
+  free-threaded cp314t build), while torch 2.15.0+cpu does ship cp314 —
+  the pinned stack cannot run on 3.14 on Windows today. .python-version
+  bumped to 3.13 in all four projects (uv-managed CPython 3.13.15),
+  living doc references updated (README, stages.md ×2, AGENTS.md,
+  spec §21 ×2 + the v0.3 header note). Verified on 3.13.15: Common 66
+  passed, Coordinator 164 passed, Node 97 passed (torch 2.15.0+cpu
+  cp313 wheels + transformers 4.46.3 + torchao 0.10.0), Sim 27 passed
+  (9:47 full integration run); ruff clean ×4. requires-python stays
+  ">=3.12" (floor unchanged; the .python-version pin drives dev venvs).
+
+Gates: batch-2 keepers verified as above; both reverts re-verified green
+(Node 97 passed, ruff clean; working tree clean before each commit).
+Delivery: 58fcb0c (client) + this commit (python 3.13 + docs + log).
+Push remains deferred per owner instruction.

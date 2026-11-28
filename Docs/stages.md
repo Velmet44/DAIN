@@ -39,7 +39,7 @@ disagree, the spec wins and this file must be amended explicitly.
 
 The repo root holds **no buildable code** — only shared docs/config and the project
 directories. Each Python project is standalone: own `pyproject.toml`, `uv.lock`,
-`.venv` (local, gitignored), `.python-version` (3.12), ruff + pytest config, `tests/`.
+`.venv` (local, gitignored), `.python-version` (3.13), ruff + pytest config, `tests/`.
 
 ```
 DAIN/                        repo root: docs + config only
@@ -129,7 +129,7 @@ work ahead of the pilot) — full detail in `Docs/log.md`:
 
 Tasks:
 1. Each of `Common`, `Coordinator`, `Node`, `Sim` is a **standalone uv project** (own
-   `pyproject.toml`, `uv.lock`, `.venv`, `.python-version` = 3.12, ruff/pytest config);
+   `pyproject.toml`, `uv.lock`, `.venv`, `.python-version` = 3.13, ruff/pytest config);
    `Coordinator`/`Node`/`Sim` depend on `dain-common` via editable path dependency
    (`{ path = "../Common", editable = true }`).
 2. Tooling: ruff (lint+format), pytest config, `.gitignore` (`Builds/`, `__pycache__`,

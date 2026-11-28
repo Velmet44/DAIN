@@ -12,7 +12,7 @@ hardware model); clarified the NAT-friendly connection model (§10).
 v0.3 changes (2026-11-28, folded in from Docs/pilot-report.md): §9 latency envelope
 gains a fixed-overhead floor term with a GPU/≥1B scope note; §9 pipelined ceilings
 clarified to assume replica-shared/batched execution; §17 H5 records the power-telemetry
-dependency; §21 corrected to the pinned Python 3.12.
+dependency; §21 corrected to the pinned Python version (3.13 as of 2026-11-28).
 
 ---
 
@@ -557,9 +557,9 @@ Locked for the first implementation; changing a choice requires a written ration
 |---|---|---|
 | Client | React 18 + TypeScript + Vite, static SPA | SSE-streaming chat UI + node dashboard; static build deploys anywhere free; strong tooling |
 | Client hosting | GitHub Pages (static) | Free tier, trivial CI deploys, SSE passthrough works; Render is the fallback |
-| Coordinator | Python 3.12, FastAPI + Uvicorn, pydantic v2, `websockets` | Orchestration is I/O-bound (no primary compute); async-native SSE/WS; fastest iteration |
+| Coordinator | Python 3.13, FastAPI + Uvicorn, pydantic v2, `websockets` | Orchestration is I/O-bound (no primary compute); async-native SSE/WS; fastest iteration |
 | Coordinator state | SQLite (WAL) → Postgres post-MVP | Zero-ops on a VPS; schema kept portable for the HA path (§5) |
-| Node agent | Python 3.12, asyncio, PyTorch + transformers, psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
+| Node agent | Python 3.13, asyncio, PyTorch + transformers, psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
 | Shared code | `dain-common` package: pydantic message schemas (§10), FLOP tables, scoring config | Single source of truth imported by coordinator, node, sim, and tests |
 | Dev simulation | Multi-process local cluster: coordinator + N node agents, TinyLlama-1.1B on CPU, deterministic FakeExecutor for CI | Full pipeline testable without any GPU |
 | Tooling | uv — one venv + lockfile **per project** (Common/Coordinator/Node/Sim; `dain-common` consumed via editable path dependency), ruff, pytest, mypy (non-gating) | Fast, deterministic, agent-friendly loop; every component standalone-syncable and deployable |

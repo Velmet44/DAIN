@@ -226,7 +226,7 @@ field (persisted in that browser). Two paths:
 
 The **root holds no buildable code** — only shared docs, config, and the project
 directories. Each Python project is fully self-contained: its own `pyproject.toml`,
-`uv.lock`, `.venv` (local, gitignored), `.python-version` (3.12), lint/test config,
+`uv.lock`, `.venv` (local, gitignored), `.python-version` (3.13), lint/test config,
 and `tests/`.
 
 | Path | What it is |
