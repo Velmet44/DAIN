@@ -2044,3 +2044,45 @@ Gates: batch-2 keepers verified as above; both reverts re-verified green
 (Node 97 passed, ruff clean; working tree clean before each commit).
 Delivery: 58fcb0c (client) + this commit (python 3.13 + docs + log).
 Push remains deferred per owner instruction.
+## 2026-11-28 - Multi-architecture plan (S25): families, transformers 5, one setup for cpu/gpu/iGPU
+
+Owner direction: support a variety of current model families (not any
+model), latest versions, same node setup across CPU / discrete GPU /
+integrated GPU; the work also carries S10's GPU re-run to completion.
+Written `Docs/plan-multi-architecture.md` + the S25 row in stages.md.
+
+Grounding verified in code before writing (not assumed): shard naming is
+already family-generic (`model.layers.{i}.*` in every exporter), the wire
+protocol already carries `SoftwareInfo.supported_adapters` +
+`ModelManifest.adapter_id`/`architecture_config`, `HFTokenizer` is
+family-agnostic, and the exporter has a `ModelAdapter` registry. The
+Llama-only reality is concentrated in the StageModel runtime (bare
+LlamaDecoderLayer internals) and the export/GGUF gates.
+
+Plan core decisions:
+- Stages are built from the family's own modeling modules **inside a real
+  model context** (e.g. `Qwen3Model(cfg)`, sliced layers + family rotary)
+  so every attention/norm/rope variant stays inside pinned-exact
+  transformers code — and the v5 standalone-layer dispatch pitfall found
+  in the batch-2 transformers attempt disappears by construction.
+- transformers pins to 5.24.1 as phase S25a (the 2026-11-28 attempt's
+  rope/rotary/dispatch findings are the migration map); exact-pin policy
+  stays.
+- One node bundle for all devices: device tiers cuda > torch.xpu (Intel
+  iGPU, stock wheels, silent CPU fallback) > cpu, probe-selected at
+  startup; storage-int4 stays the device-agnostic quantization track;
+  torchao stays pinned <0.11 (mslk condition unchanged).
+- Family matrix: llama (anchor) + qwen3 (Apache-2.0, S10 pilot family) +
+  gemma3 + mistral + phi4; all MoE stays S11; trust_remote_code is a hard
+  no. Fleet safety: coordinator gates placement on the node's advertised
+  adapters + nodes refuse manifests with an unknown runtime marker.
+- Phases S25a-e each end green and committed; S25e is the S10 pilot re-run
+  (Qwen3 sharded, §9 v0.3 envelope as the prediction; CPU-only fallback
+  stays honest about pending GPU acceptance).
+- Open decision surfaced to the owner: Gemma 3 license (Gemma Terms) needs
+  an explicit yes; all other matrix families are Apache-2.0/MIT.
+
+Gates: docs-only session (plan + roadmap + this entry); no code changed,
+no pytest/ruff/build gates apply. Push still deferred per owner
+instruction — the last three work commits plus this one are local until
+the VM migration lands.
