@@ -1,5 +1,5 @@
 {
-  "coord_url": "https://daincoordinator.tailcae708.ts.net",
-  "api_key": "dain-client",
-  "model_id": "llama-3-2-1b-int4s"
+  "coord_url": "https://dain.stellar.hackclub.app",
+  "api_key": "oN9X1Bz6mW9Cx8uvUuZ0FZxPHfZwv9Kn",
+  "model_id": "qwen3-06b-int4s"
 }
