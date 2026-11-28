@@ -85,10 +85,10 @@ jobs:
 
       - name: Sync scoop bucket (auto-update donor installs)
         env:
-          # Deploy SSH key (write access, scoop-bucket repo only). No PAT, no
-          # web UI: created with `gh api repos/.../keys`. Missing secret =
-          # skip with a warning, never fail the release.
-          BUCKET_SSH_KEY: ${{ secrets.BUCKET_SSH_KEY }}
+          # Deploy SSH key, base64-encoded (single line: immune to newline
+          # mangling). Write access, scoop-bucket repo only. Missing secret
+          # = skip with a warning, never fail the release.
+          BUCKET_SSH_KEY_B64: ${{ secrets.BUCKET_SSH_KEY_B64 }}
         run: |
           $zipPath = Join-Path $PWD "Builds\${{ steps.version.outputs.zipname }}"
           $rel = Invoke-RestMethod "https://api.github.com/repos/Velmet44/DAIN/releases/tags/latest"
@@ -104,12 +104,12 @@ jobs:
             Write-Host "Bucket repo does not exist yet - skipping (create it, then re-run)"
             exit 0
           }
-          if (-not $env:BUCKET_SSH_KEY) {
-            Write-Host "::warning::BUCKET_SSH_KEY secret not set - bucket manifest is now stale; donor installs will fail hash check until synced"
+          if (-not $env:BUCKET_SSH_KEY_B64) {
+            Write-Host "::warning::BUCKET_SSH_KEY_B64 secret not set - bucket manifest is now stale; donor installs will fail hash check until synced"
             exit 0
           }
           $keyFile = Join-Path ([System.IO.Path]::GetTempPath()) "bucket_key"
-          [System.IO.File]::WriteAllText($keyFile, $env:BUCKET_SSH_KEY)
+          [System.IO.File]::WriteAllBytes($keyFile, [Convert]::FromBase64String($env:BUCKET_SSH_KEY_B64.Trim()))
           # Fail loud and early on a mangled secret (a corrupted key file
           # fails git auth with a cryptic error pages later).
           ssh-keygen -l -f $keyFile 2>$null | Out-Null
