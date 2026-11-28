@@ -6,6 +6,7 @@ first run) with environment variables winning per-field; see
 """
 
 import logging
+import os
 import socket
 from dataclasses import replace
 
@@ -19,6 +20,13 @@ def _find_open_port(host: str, preferred: int) -> int:
     """Return *preferred* if free, else scan nearby ports."""
     for port in [preferred, preferred + 1, preferred + 2, 8080, 8888, 9000]:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            # Uvicorn binds with SO_REUSEADDR, so the probe must too: otherwise
+            # a restart sees the previous process's TIME_WAIT connections as
+            # "port busy" and silently moves the API to 8001, breaking whatever
+            # reverse proxy points at the configured port. SO_REUSEADDR does
+            # not let us steal a port that still has an active listener.
+            if os.name != "nt":
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
                 return port

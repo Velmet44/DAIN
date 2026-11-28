@@ -2353,3 +2353,14 @@ Demo changes:
 - `npm run build` passes. The 30 s cap is external; short replies keep a stream
   inside it. Real fixes remain: ChatML/Instruct model, and raising the tunnel
   timeout or making SSE resumable.
+
+## 2026-11-28 - Port probe must use SO_REUSEADDR (coordinator restart moved API to 8001)
+
+Deploying the /msg change restarted the coordinator and the public site went
+down: uvicorn came up on `0.0.0.0:8001` while the Cloudflare tunnel still
+pointed at 8000. Cause: `_find_open_port` probed with a bare `bind()` while
+uvicorn binds with `SO_REUSEADDR`. The previous process's TIME_WAIT sockets
+made 8000 look busy, so the coordinator silently shifted one port and the
+public path had nothing behind it. The probe now sets `SO_REUSEADDR` on POSIX
+(Windows keeps the strict check, where the flag has different semantics), so a
+restart reuses the configured port and a genuinely occupied port still shifts.
