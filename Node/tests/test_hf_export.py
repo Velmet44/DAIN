@@ -109,6 +109,8 @@ def test_stage_model_loads_fp16_with_hf_tokenizer(tmp_path) -> None:
 
 
 def test_export_hf_model_rejects_non_llama(tmp_path) -> None:
+    # S25b generalized export to the runtime family registry: unknown
+    # families are still refused, but the error now names the registry.
     tok = build_bpe_tokenizer()
     cfg = tiny_config(layers=4)
     cfg.vocab_size = tok.get_vocab_size()
@@ -118,6 +120,6 @@ def test_export_hf_model_rejects_non_llama(tmp_path) -> None:
     try:
         export_hf_model(str(tmp_path), model_id="qx", model=model, tokenizer=pt)
     except ValueError as exc:
-        assert "Llama" in str(exc)
+        assert "qwen2" in str(exc)
     else:
         raise AssertionError("expected ValueError for non-Llama model")

@@ -18,6 +18,7 @@ import os
 import secrets
 import shutil
 import time
+from typing import Any
 
 import httpx
 import torch
@@ -25,14 +26,9 @@ from dain_common.model_store import is_safe_model_id
 from dain_common.schemas import ModelManifest, ShardRef
 from safetensors.torch import load_file, save_file
 from transformers.cache_utils import DynamicCache
-from transformers.models.llama.configuration_llama import LlamaConfig
-from transformers.models.llama.modeling_llama import (
-    LlamaDecoderLayer,
-    LlamaRMSNorm,
-    LlamaRotaryEmbedding,
-)
 
 from dain_node.byte_tokenizer import ByteTokenizer
+from dain_node.families import get_family
 from dain_node.hf_tokenizer import HFTokenizer
 from dain_node.storage_int4 import (
     STORAGE_INT4_BACKEND,
@@ -73,25 +69,53 @@ _ACTIVATION_DTYPES_LABEL = {
 _LAYOUT_TENSOR_CORE_TILED = "tensor_core_tiled"
 _LAYOUT_INT4_CPU = "int4_cpu"
 
+#: Stage-runtime marker (S25). Exporters stamp manifests with this in
+#: `architecture_config["runtime"]`; the runner refuses anything else.
+#: Bump when the stage contract changes shape.
+_STAGE_RUNTIME = "family-stage-v2"
+
 
 def _activation_dtype(label: str) -> torch.dtype:
     return _ACTIVATION_DTYPES_LABEL.get(label, torch.float32)
 
 
+def _best_generic_device() -> str:
+    """Fastest general-compute device on this host: CUDA, then Intel XPU, else CPU.
+
+    One bundle, one config — the tier is probed at startup (S25c). XPU covers
+    Intel discrete (Arc) and integrated GPUs through the stock torch build;
+    anything without a working accelerator backend lands on CPU. Every probe
+    is guarded: a missing/broken backend must never break node start-up.
+    """
+    try:
+        if torch.cuda.is_available():
+            return "cuda:0"
+    except Exception:  # noqa: BLE001 — device probing must never break startup
+        pass
+    try:
+        xpu = getattr(torch, "xpu", None)
+        if xpu is not None and xpu.is_available():
+            return "xpu"
+    except Exception:  # noqa: BLE001 — same guard as above
+        pass
+    return "cpu"
+
+
 def select_device(manifest: ModelManifest) -> str:
-    """Choose the execution device for a manifest (CUDA when available).
+    """Choose the execution device for a manifest (best accelerator available).
 
     The packing layout dictates where a *quantized* model must run: TorchAO's
     ``TensorCoreTiledLayout`` weights only execute on CUDA (tinygemm), while
     ``Int4CPULayout`` runs on CPU — silently placing a tensor_core_tiled model
     on CPU (or int4_cpu on a GPU) is a runtime failure, not an optimization.
-    Legacy fp16/fp32 manifests prefer CUDA when present and fall back to CPU.
+    Legacy fp16/fp32 manifests (and storage-INT4, which dequantizes to fp16 at
+    load and runs the plain fp16 kernels) take the best generic device.
     """
     quant = getattr(manifest, "quantization", None)
     # Storage-INT4 shards dequantize to fp16 at load and run the plain fp16
     # kernels — device selection is the legacy fp16/fp32 decision.
     if quant is not None and getattr(quant, "backend", "none") == STORAGE_INT4_BACKEND:
-        return "cuda:0" if torch.cuda.is_available() else "cpu"
+        return _best_generic_device()
     if quant is not None and quant.is_quantized:
         layout = getattr(quant, "packing_layout", None)
         if layout == _LAYOUT_TENSOR_CORE_TILED:
@@ -102,7 +126,7 @@ def select_device(manifest: ModelManifest) -> str:
                 )
             return "cuda:0"
         return "cpu"  # int4_cpu (and legacy/auto layouts) execute on CPU
-    return "cuda:0" if torch.cuda.is_available() else "cpu"
+    return _best_generic_device()
 
 
 # -- inference backend abstraction (S22) --------------------------------------
@@ -987,12 +1011,32 @@ def causal_mask(dtype: torch.dtype, q_len: int, past_len: int) -> torch.Tensor:
     return mask
 
 
-class StageModel:
-    """Owns one contiguous layer range of a Llama model + its KV caches.
+def sliding_causal_mask(
+    dtype: torch.dtype, q_len: int, past_len: int, window: int
+) -> torch.Tensor:
+    """Additive 4D sliding-window causal mask — Gemma3-style local attention.
 
-    Weight mapping is explicit: only the parameters of assigned layers (plus
-    embed on the first stage, norm/lm_head on the last) are instantiated and
-    loaded — memory is proportional to the shard, not the model.
+    Query at global position `past+i` sees keys in `(past+i-window, past+i]`
+    (the v5 sliding-window convention: the current token plus the `window-1`
+    preceding ones). Older cached keys stay in the KV cache; they are only
+    masked out of attention, exactly like the reference implementation.
+    """
+    total = past_len + q_len
+    q_idx = torch.arange(past_len, total).unsqueeze(1)
+    k_idx = torch.arange(total).unsqueeze(0)
+    mask = torch.zeros(1, 1, q_len, total, dtype=dtype)
+    mask.masked_fill_((k_idx > q_idx) | (k_idx <= q_idx - window), torch.finfo(dtype).min)
+    return mask
+
+
+class StageModel:
+    """Owns one contiguous layer range of a model family + its KV caches.
+
+    Stages are built from the family's own modeling modules inside a real
+    model context (meta-constructed, then assign-loaded — memory is
+    proportional to the shard, not the model): only the parameters of
+    assigned layers (plus embed on the first stage, norm/lm_head on the
+    last) are ever instantiated.
     """
 
     def __init__(
@@ -1013,25 +1057,42 @@ class StageModel:
         self.layer_end = layer_end
         self.first = layer_start == 0
         self.last = layer_end == manifest.layers - 1
-        architecture_config = manifest.architecture_config
-        cfg = LlamaConfig(
-            vocab_size=manifest.vocab_size,
-            hidden_size=manifest.hidden,
-            intermediate_size=manifest.intermediate,
-            num_hidden_layers=manifest.layers,
-            num_attention_heads=manifest.heads,
-            num_key_value_heads=manifest.kv_heads,
-            hidden_act=architecture_config.get("hidden_act", "silu"),
-            max_position_embeddings=architecture_config.get("max_position_embeddings", 2048),
-            rms_norm_eps=architecture_config.get("rms_norm_eps", 1e-6),
-            rope_theta=manifest.rope_theta,
-            rope_scaling=architecture_config.get("rope_scaling"),
-            attention_bias=architecture_config.get("attention_bias", False),
-            attention_dropout=architecture_config.get("attention_dropout", 0.0),
-            mlp_bias=architecture_config.get("mlp_bias", False),
-            head_dim=architecture_config.get("head_dim"),
-            tie_word_embeddings=architecture_config.get("tie_word_embeddings", False),
+        family = get_family(getattr(manifest, "adapter_id", None))()
+        self.family = family
+        # Fleet-safety guard (S25): a node refuses manifests built for a
+        # stage runtime it does not implement. Legacy manifests (no marker —
+        # all v1 llama artifacts) are accepted: the v2 runner executes them.
+        runtime = (manifest.architecture_config or {}).get("runtime")
+        if runtime is not None and runtime != _STAGE_RUNTIME:
+            raise ValueError(
+                f"manifest {manifest.model_id!r} needs stage runtime {runtime!r}; "
+                f"this node implements {_STAGE_RUNTIME!r}"
+            )
+        n_stage_layers = layer_end - layer_start + 1
+        cfg = family.stage_config(manifest, layer_start, layer_end)
+        # Deterministic kernel dispatch: a standalone stage has no
+        # PreTrainedModel to set this, so pin eager (the parity-verified
+        # path) instead of leaving dispatch to None.
+        if getattr(cfg, "_attn_implementation", None) is None:
+            cfg._attn_implementation = "eager"
+        # Meta-constructed inner model: a real model context wires the
+        # transformers 5 attention dispatch, while meta keeps construction
+        # allocation-free — weights land via assign-loading below.
+        with torch.device("meta"):
+            body = family.model_class(cfg)
+        self.embed_scale = family.embed_scale_for(manifest)
+        # Per-layer attention types for the stage's global range (Gemma3
+        # alternates sliding/full); uniform families get None and share one
+        # mask + rotary path.
+        self.layer_types = family.layer_types_for(
+            manifest.architecture_config or {}, layer_start, layer_end
         )
+        if self.layer_types is not None and len(self.layer_types) != n_stage_layers:
+            raise ValueError(
+                f"manifest layer_types has {len(self.layer_types)} entries for a "
+                f"{n_stage_layers}-layer stage [{layer_start}, {layer_end}]"
+            )
+        self.sliding_window = getattr(cfg, "sliding_window", None)
         self.cfg = cfg
         self.device = device
         self.backend = backend or select_backend(manifest)
@@ -1045,11 +1106,22 @@ class StageModel:
         self.dtype = dtype
         self.dtype_label = dtype_label
 
-        self.layers: list[LlamaDecoderLayer] = []
-        for global_idx in range(layer_start, layer_end + 1):
-            layer = LlamaDecoderLayer(cfg, layer_idx=global_idx).to(device=device, dtype=dtype)
-            local_idx = global_idx - layer_start
-            layer.self_attn.layer_idx = local_idx
+        self.layers: list = []
+        stage_layers = list(body.layers)
+        assert len(stage_layers) == n_stage_layers, (
+            f"family {family.key!r} built {len(stage_layers)} layers, "
+            f"expected {n_stage_layers}"
+        )
+        for local_idx, global_idx in enumerate(range(layer_start, layer_end + 1)):
+            layer = stage_layers[local_idx]
+            # Local cache indexing: each stage owns its own DynamicCache, so
+            # attention layers index by stage-local position. Attribute name
+            # varies by family (self_attn/attn/attention) — set whichever
+            # exists so future families plug in without a code change.
+            for _attn_attr in ("self_attn", "attn", "attention"):
+                _attn = getattr(layer, _attn_attr, None)
+                if _attn is not None and hasattr(_attn, "layer_idx"):
+                    _attn.layer_idx = local_idx
             prefix = f"model.layers.{global_idx}."
             with torch.no_grad():
                 if self.backend.is_quantized:
@@ -1072,14 +1144,27 @@ class StageModel:
                         raise KeyError(f"shard missing weights {missing!r}")
                     layer.load_state_dict(subset, strict=False, assign=True)
                 else:
-                    for name, param in layer.named_parameters():
-                        key = prefix + name
-                        if key not in state:
-                            raise KeyError(f"shard missing weight {key}")
-                        param.copy_(state[key].to(dtype))
+                    # Meta params have no storage, so copy_ cannot target
+                    # them: assign-load real tensors (device + dtype
+                    # converted) to replace the meta parameters in place.
+                    subset = {
+                        name: state[prefix + name].to(device=device, dtype=dtype)
+                        for name, _param in layer.named_parameters()
+                        if prefix + name in state
+                    }
+                    missing = [n for n, _ in layer.named_parameters() if prefix + n not in state]
+                    if missing:
+                        raise KeyError(f"shard missing weight {missing[0]!r}")
+                    layer.load_state_dict(subset, strict=False, assign=True)
+            # No meta tensors may survive the assign load.
+            for _n, _p in layer.named_parameters():
+                if _p.is_meta:
+                    raise RuntimeError(f"meta parameter survived load: {prefix}{_n}")
             layer.eval()
             self.layers.append(layer)
-        self.rotary = LlamaRotaryEmbedding(config=cfg, device=device)
+        # Release the meta shell; the assign-loaded layers are now standalone.
+        del body
+        self.rotary = family.rotary_class(config=cfg)
         self.embed = None
         if self.first:
             self.embed = torch.nn.Embedding(manifest.vocab_size, manifest.hidden).to(
@@ -1095,9 +1180,12 @@ class StageModel:
         self.norm = None
         self.lm_head = None
         if self.last:
-            self.norm = LlamaRMSNorm(manifest.hidden, eps=cfg.rms_norm_eps).to(
-                device=device, dtype=dtype
-            )
+            try:
+                norm_mod = family.norm_class(manifest.hidden, eps=cfg.rms_norm_eps)
+            except TypeError:
+                # Future families whose norm takes only the width.
+                norm_mod = family.norm_class(manifest.hidden)
+            self.norm = norm_mod.to(device=device, dtype=dtype)
             self.lm_head = torch.nn.Linear(manifest.hidden, manifest.vocab_size, bias=False).to(
                 device=device, dtype=dtype
             )
@@ -1143,18 +1231,51 @@ class StageModel:
         batch, seq, _ = hidden.shape
         cache_position = torch.arange(past, past + seq, device=hidden.device)
         position_ids = cache_position.unsqueeze(0)
-        mask = causal_mask(hidden.dtype, seq, past)
-        position_embeddings = self.rotary(hidden, position_ids)
-        for layer in self.layers:
-            hidden = layer(
+        # Uniform families share one causal mask + rotary; mixed families
+        # (Gemma3) resolve both per layer type.
+        masks: dict[str | None, torch.Tensor] = {}
+        rotaries: dict[str | None, Any] = {}
+
+        def _mask_for(layer_type: str | None) -> torch.Tensor:
+            if layer_type not in masks:
+                if layer_type == "sliding_attention" and self.sliding_window:
+                    masks[layer_type] = sliding_causal_mask(
+                        hidden.dtype, seq, past, self.sliding_window
+                    )
+                else:
+                    masks[layer_type] = causal_mask(hidden.dtype, seq, past)
+            return masks[layer_type]
+
+        def _rotary_for(layer_type: str | None) -> Any:
+            if layer_type not in rotaries:
+                rotaries[layer_type] = self.family.rotary_embeddings(
+                    self.rotary, hidden, position_ids, layer_type
+                )
+            return rotaries[layer_type]
+
+        for local_idx, layer in enumerate(self.layers):
+            layer_type = (
+                self.layer_types[local_idx] if self.layer_types is not None else None
+            )
+            out = layer(
                 hidden,
-                attention_mask=mask,
+                attention_mask=_mask_for(layer_type),
                 position_ids=position_ids,
-                past_key_value=cache,
+                cache=cache,
                 use_cache=cache is not None,
                 cache_position=cache_position,
-                position_embeddings=position_embeddings,
-            )[0]
+                position_embeddings=_rotary_for(layer_type),
+            )
+            # transformers 5: decoder layers return a bare tensor when a
+            # cache is passed and a tuple otherwise — index defensively so
+            # both shapes stay working across future versions.
+            hidden = out[0] if isinstance(out, tuple) else out
+        return hidden
+
+    def _embed_ids(self, ids: torch.Tensor) -> torch.Tensor:
+        hidden = self.embed(ids)
+        if self.embed_scale:
+            hidden = hidden * self.embed_scale
         return hidden
 
     @torch.inference_mode()
@@ -1162,7 +1283,7 @@ class StageModel:
         """Entry stage: embed token ids → run layers → hidden [1, T, H]."""
         if not self.first:
             raise RuntimeError("forward_ids requires the first stage")
-        hidden = self.embed(torch.tensor([input_ids], device=self.device, dtype=torch.long))
+        hidden = self._embed_ids(torch.tensor([input_ids], device=self.device, dtype=torch.long))
         return self._run_layers(hidden, cache)
 
     @torch.inference_mode()
@@ -1182,7 +1303,7 @@ class StageModel:
     @torch.inference_mode()
     def embed_one(self, token_id: int, cache: DynamicCache | None = None) -> torch.Tensor:
         """Distributed entry decode step: embed one token → hidden after layers."""
-        hidden = self.embed(torch.tensor([[token_id]], device=self.device, dtype=torch.long))
+        hidden = self._embed_ids(torch.tensor([[token_id]], device=self.device, dtype=torch.long))
         return self._run_layers(hidden, cache)
 
     @torch.inference_mode()
@@ -1190,7 +1311,7 @@ class StageModel:
         self, input_ids: list[int], cache: DynamicCache | None = None
     ) -> torch.Tensor:
         """Full-model step (single-stage): embed → layers → logits of last position."""
-        hidden = self.embed(torch.tensor([input_ids], device=self.device, dtype=torch.long))
+        hidden = self._embed_ids(torch.tensor([input_ids], device=self.device, dtype=torch.long))
         hidden = self._run_layers(hidden, cache)
         return self.lm_head(self.norm(hidden))[:, -1, :]
 

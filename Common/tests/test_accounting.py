@@ -9,6 +9,7 @@ from dain_common import (
     TaskOutcome,
     credit,
     estimate_prompt_tokens,
+    flops_for_manifest,
     flops_for_stages,
     flops_per_token,
     get_model,
@@ -79,6 +80,83 @@ def test_flops_for_stages_rejects_bad_layer_count() -> None:
 def test_unknown_model_raises_keyerror() -> None:
     with pytest.raises(KeyError):
         get_model("gpt-99")
+
+
+def _fake_manifest(**overrides):
+    from dain_common.schemas import ModelManifest, ShardRef
+
+    shards = (
+        ShardRef(
+            model_id="qwen3-0.6b-real",
+            shard_id="layers_00_06",
+            content_hash="0" * 64,
+            layer_start=0,
+            layer_end=6,
+            size_bytes=500_000_000,
+        ),
+        ShardRef(
+            model_id="qwen3-0.6b-real",
+            shard_id="layers_07_13",
+            content_hash="1" * 64,
+            layer_start=7,
+            layer_end=13,
+            size_bytes=200_000_000,
+        ),
+    )
+    values = {
+        "model_id": "qwen3-0.6b-real",
+        "name": "qwen3 test",
+        "layers": 28,
+        "hidden": 1024,
+        "heads": 16,
+        "kv_heads": 8,
+        "intermediate": 3072,
+        "vocab_size": 151936,
+        "eos_token_id": 151645,
+        "dtype": "fp16",
+        "shards": shards,
+    }
+    values.update(overrides)
+    return ModelManifest(**values)
+
+
+def test_flops_for_manifest_derives_from_shard_bytes() -> None:
+    # S25: user exports are not registry models — FLOPs come from the
+    # manifest's own materialized bytes: (500MB + 200MB) fp16 = 350M params;
+    # 2 × (350M / 28) × 7 layers × 100 tokens = 1.75e10.
+    manifest = _fake_manifest()
+    assert flops_for_manifest(manifest, n_layers=7, tokens=100) == pytest.approx(1.75e10)
+    whole = flops_for_manifest(manifest, n_layers=28, tokens=1000)
+    assert whole == pytest.approx(2.0 * 350e6 * 1000)
+
+
+def test_flops_for_manifest_storage_int4_expands() -> None:
+    from dain_common.schemas import QuantizationSpec
+
+    manifest = _fake_manifest(
+        format="safetensors",
+        quantization=QuantizationSpec(
+            backend="storage_int4",
+            scheme="int4_storage",
+            bits=4,
+            group_size=128,
+            activation_dtype="fp16",
+            packing_version="1",
+            quantizer_version="dain-storage-int4-1",
+            coverage="selected",
+            packing_layout="storage",
+        )
+    )
+    # Packed bytes expand ~4× to fp16 at load: 700MB → 2.8GB → 1.4B params.
+    assert flops_for_manifest(manifest, n_layers=28, tokens=10) == pytest.approx(
+        2.0 * 1.4e9 * 10
+    )
+
+
+def test_flops_for_manifest_rejects_empty() -> None:
+    manifest = _fake_manifest(shards=())
+    with pytest.raises(ValueError):
+        flops_for_manifest(manifest, n_layers=7, tokens=100)
 
 
 def test_prompt_token_estimate_golden() -> None:

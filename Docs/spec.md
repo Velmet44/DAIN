@@ -14,6 +14,12 @@ gains a fixed-overhead floor term with a GPU/≥1B scope note; §9 pipelined cei
 clarified to assume replica-shared/batched execution; §17 H5 records the power-telemetry
 dependency; §21 corrected to the pinned Python version (3.13 as of 2026-11-28).
 
+v0.4 changes (2026-11-28, S25 multi-architecture runtime): §18 gains the
+dense-decoder serving matrix (Llama/Qwen3/Gemma3/Mistral/Phi-4) with the
+adapter-gate fleet-safety rule; §15 FLOPs fall back to manifest-derived
+estimates for non-registry models; §21 pins transformers ==5.24.1 and records
+the cuda→xpu→cpu device tiers.
+
 ---
 
 ## 1. Project Overview
@@ -427,6 +433,10 @@ FLOP estimation uses a static per-partition model:
 `flops ≈ 2 · params_active · tokens` (dense) or
 `2 · (shared_params + Σ_active experts params) · tokens` (MoE), computed by the coordinator
 from the partition table — nodes cannot self-report FLOPs (untrusted input, §16).
+Registry models use the static FLOP tables; user-exported families outside the
+registry (S25) fall back to a manifest-derived estimate — active parameters from
+the manifest's own materialized shard bytes (still coordinator-observed, never
+node-claimed) — so their ledger rows carry nonzero FLOPs instead of zero.
 
 Credit function (illustrative default; weights configurable):
 
@@ -504,6 +514,13 @@ In scope:
   (pilot; 15.2 GB weights — exceeds 12 GB cards, so sharding is *required* on consumer
   pools), **Qwen3-32B fp16** (capacity showcase; 65.6 GB — fits no single consumer GPU),
   **OLMoE-1B-7B** (MoE stretch).
+- S25 dense-decoder serving matrix (all fp16-capable, CPU-runnable at the small end):
+  **Llama 3.x** (parity anchor), **Qwen3 dense** (Apache-2.0; 0.6B–8B run on CPU hosts —
+  the S25 pilot family), **Gemma 3 dense text** (Gemma Terms — needs an explicit license
+  yes before public serving), **Mistral** (Apache-2.0), **Phi-4** (MIT). Manifests carry
+  `adapter_id` + a normalized architecture config; the coordinator gates placement on
+  each node's advertised `supported_adapters`, and nodes refuse manifests built for an
+  unknown stage runtime — so older nodes can never be scheduled a foreign family's shards.
 - Layer-range partitioning, semi-static placement, throughput-proportional stage sizing (§8.1).
 - Node scoring (§7) with configurable weights.
 - Prompt routing, streaming inference (SSE relay), pipelining across stages.
@@ -559,7 +576,8 @@ Locked for the first implementation; changing a choice requires a written ration
 | Client hosting | GitHub Pages (static) | Free tier, trivial CI deploys, SSE passthrough works; Render is the fallback |
 | Coordinator | Python 3.13, FastAPI + Uvicorn, pydantic v2, `websockets` | Orchestration is I/O-bound (no primary compute); async-native SSE/WS; fastest iteration |
 | Coordinator state | SQLite (WAL) → Postgres post-MVP | Zero-ops on a VPS; schema kept portable for the HA path (§5) |
-| Node agent | Python 3.13, asyncio, PyTorch + transformers, psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
+| Node agent | Python 3.13, asyncio, PyTorch + transformers ==5.24.1 (pinned exact — the stage runner builds family modules inside a model context), psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
+| Node device tiers | One bundle, one config: `cuda:0` → `torch.xpu` (Intel iGPU/Arc, silent CPU fallback) → `cpu`, probe-selected at startup (S25) | Same setup serves discrete GPUs, integrated GPUs, and CPU-only hosts; quantized layouts keep their hard device pins |
 | Shared code | `dain-common` package: pydantic message schemas (§10), FLOP tables, scoring config | Single source of truth imported by coordinator, node, sim, and tests |
 | Dev simulation | Multi-process local cluster: coordinator + N node agents, TinyLlama-1.1B on CPU, deterministic FakeExecutor for CI | Full pipeline testable without any GPU |
 | Tooling | uv — one venv + lockfile **per project** (Common/Coordinator/Node/Sim; `dain-common` consumed via editable path dependency), ruff, pytest, mypy (non-gating) | Fast, deterministic, agent-friendly loop; every component standalone-syncable and deployable |

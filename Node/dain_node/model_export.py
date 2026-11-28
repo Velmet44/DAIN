@@ -48,6 +48,7 @@ from safetensors.torch import load_file, save_file
 from tokenizers import Tokenizer
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
+from dain_node.families import rope_theta_from_config, scaling_for_manifest
 from dain_node.shard_export import _dtype_for
 from dain_node.storage_int4 import (
     PACKING_LAYOUT_STORAGE,
@@ -61,9 +62,14 @@ log = logging.getLogger("dain.node.model_export")
 
 MARKER_FILE = ".model-exports.json"
 
-#: Adapter-filtered quantization targets for Llama-family. Embeddings, norms and
-#: the output head stay in higher precision so semantic loss stays bounded.
-_LLAMA_QUANT_PROJS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+#: Adapter-filtered quantization targets for dense decoder families.
+#: Embeddings, norms and the output head stay in higher precision so
+#: semantic loss stays bounded. Llama, Qwen3, Mistral and Gemma2 share
+#: these projection names; families with fused projections override
+#: `quantizable_layers` instead of extending this tuple.
+_DENSE_QUANT_PROJS = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
+# Pre-S25 name; kept as an alias while call sites migrate.
+_LLAMA_QUANT_PROJS = _DENSE_QUANT_PROJS
 
 LAYOUT_CUDA = "tensor_core_tiled"
 LAYOUT_CPU = "int4_cpu"
@@ -93,6 +99,13 @@ class ModelAdapter:
     def validate_model(self, model) -> None:
         """Raise ValueError when a loaded model isn't actually usable."""
 
+    def normalize_state(self, state: dict) -> dict:
+        """Remap a checkpoint/model state dict onto DAIN's family-neutral
+        `model.*` shard naming. Most families already use it; wrappers that
+        nest the text tower (Gemma3's `model.language_model.*`) override it.
+        """
+        return state
+
 
 class LlamaAdapter(ModelAdapter):
     architecture = "llama"
@@ -109,7 +122,7 @@ class LlamaAdapter(ModelAdapter):
         for fqn, mod in dict(model.named_modules()).items():
             if not isinstance(mod, nn.Linear):
                 continue
-            if fqn.rsplit(".", 1)[-1] in _LLAMA_QUANT_PROJS:
+            if fqn.rsplit(".", 1)[-1] in _DENSE_QUANT_PROJS:
                 layers[fqn] = mod
         return layers
 
@@ -120,6 +133,124 @@ class LlamaAdapter(ModelAdapter):
             )
 
 
+class Qwen3Adapter(ModelAdapter):
+    architecture = "qwen3"
+    display_name = "Qwen3 dense (decoder-only)"
+
+    def is_supported(self, config) -> bool:
+        return (
+            getattr(config, "model_type", None) == "qwen3"
+            and not bool(getattr(config, "is_encoder_decoder", False))
+        )
+
+    def quantizable_layers(self, model) -> dict[str, nn.Linear]:
+        layers: dict[str, nn.Linear] = {}
+        for fqn, mod in dict(model.named_modules()).items():
+            if not isinstance(mod, nn.Linear):
+                continue
+            if fqn.rsplit(".", 1)[-1] in _DENSE_QUANT_PROJS:
+                layers[fqn] = mod
+        return layers
+
+    def validate_model(self, model) -> None:
+        if model.__class__.__name__ != "Qwen3ForCausalLM":
+            raise ValueError(
+                f"adapter 'qwen3' requires Qwen3ForCausalLM (got {model.__class__.__name__})"
+            )
+
+
+class MistralAdapter(ModelAdapter):
+    architecture = "mistral"
+    display_name = "Mistral dense (decoder-only)"
+
+    def is_supported(self, config) -> bool:
+        return (
+            getattr(config, "model_type", None) == "mistral"
+            and not bool(getattr(config, "is_encoder_decoder", False))
+        )
+
+    def quantizable_layers(self, model) -> dict[str, nn.Linear]:
+        layers: dict[str, nn.Linear] = {}
+        for fqn, mod in dict(model.named_modules()).items():
+            if not isinstance(mod, nn.Linear):
+                continue
+            if fqn.rsplit(".", 1)[-1] in _DENSE_QUANT_PROJS:
+                layers[fqn] = mod
+        return layers
+
+    def validate_model(self, model) -> None:
+        if model.__class__.__name__ != "MistralForCausalLM":
+            raise ValueError(
+                f"adapter 'mistral' requires MistralForCausalLM "
+                f"(got {model.__class__.__name__})"
+            )
+
+
+class Phi3Adapter(ModelAdapter):
+    # Fused qkv_proj / gate_up_proj never match the per-projection filter,
+    # so they stay fp16 while o_proj / down_proj pack — correct by construction.
+    architecture = "phi3"
+    display_name = "Phi-3/Phi-4 dense (decoder-only)"
+
+    def is_supported(self, config) -> bool:
+        return (
+            getattr(config, "model_type", None) == "phi3"
+            and not bool(getattr(config, "is_encoder_decoder", False))
+        )
+
+    def quantizable_layers(self, model) -> dict[str, nn.Linear]:
+        layers: dict[str, nn.Linear] = {}
+        for fqn, mod in dict(model.named_modules()).items():
+            if not isinstance(mod, nn.Linear):
+                continue
+            if fqn.rsplit(".", 1)[-1] in _DENSE_QUANT_PROJS:
+                layers[fqn] = mod
+        return layers
+
+    def validate_model(self, model) -> None:
+        if model.__class__.__name__ != "Phi3ForCausalLM":
+            raise ValueError(
+                f"adapter 'phi3' requires Phi3ForCausalLM (got {model.__class__.__name__})"
+            )
+
+
+class Gemma3Adapter(ModelAdapter):
+    architecture = "gemma3_text"
+    display_name = "Gemma3 dense text tower (decoder-only)"
+
+    def is_supported(self, config) -> bool:
+        return (
+            getattr(config, "model_type", None) == "gemma3_text"
+            and not bool(getattr(config, "is_encoder_decoder", False))
+        )
+
+    def quantizable_layers(self, model) -> dict[str, nn.Linear]:
+        layers: dict[str, nn.Linear] = {}
+        for fqn, mod in dict(model.named_modules()).items():
+            if not isinstance(mod, nn.Linear):
+                continue
+            if fqn.rsplit(".", 1)[-1] in _DENSE_QUANT_PROJS:
+                layers[fqn] = mod
+        return layers
+
+    def validate_model(self, model) -> None:
+        if model.__class__.__name__ != "Gemma3ForCausalLM":
+            raise ValueError(
+                f"adapter 'gemma3_text' requires Gemma3ForCausalLM "
+                f"(got {model.__class__.__name__})"
+            )
+
+    def normalize_state(self, state: dict) -> dict:
+        # The Gemma3 wrapper nests the text tower one level deeper than the
+        # family-neutral shard layout; remap once at export so every
+        # downstream consumer keeps working on `model.*` keys.
+        prefix = "model.language_model."
+        return {
+            ("model." + k[len(prefix):] if k.startswith(prefix) else k): v
+            for k, v in state.items()
+        }
+
+
 ADAPTERS: dict[str, type[ModelAdapter]] = {}
 
 
@@ -128,6 +259,10 @@ def register_adapter(adapter: type[ModelAdapter]) -> None:
 
 
 register_adapter(LlamaAdapter)
+register_adapter(Qwen3Adapter)
+register_adapter(MistralAdapter)
+register_adapter(Phi3Adapter)
+register_adapter(Gemma3Adapter)
 
 
 # -- source validation --------------------------------------------------------
@@ -310,7 +445,9 @@ def export_shards(
     """
     layers = config.num_hidden_layers
     os.makedirs(out_model_dir, exist_ok=True)
-    state = {k: v.detach().clone() for k, v in model.state_dict().items()}
+    state = adapter.normalize_state(
+        {k: v.detach().clone() for k, v in model.state_dict().items()}
+    )
     if "lm_head.weight" not in state and "model.embed_tokens.weight" in state:
         state["lm_head.weight"] = state["model.embed_tokens.weight"].clone()
 
@@ -360,7 +497,7 @@ def export_shards(
         intermediate=config.intermediate_size,
         vocab_size=getattr(config, "vocab_size", 0),
         eos_token_id=getattr(config, "eos_token_id", 0),
-        rope_theta=getattr(config, "rope_theta", 10000.0),
+        rope_theta=rope_theta_from_config(config),
         dtype=dtype_label,
         tokenizer_file="tokenizer.json" if tokenizer_bytes is not None else None,
         tokenizer_hash=tokenizer_hash,
@@ -371,15 +508,21 @@ def export_shards(
         architecture=adapter.architecture,
         adapter_id=adapter.architecture,
         architecture_config={
+            "runtime": "family-stage-v2",
             "hidden_act": getattr(config, "hidden_act", "silu"),
             "max_position_embeddings": getattr(config, "max_position_embeddings", 2048),
             "rms_norm_eps": getattr(config, "rms_norm_eps", 1e-6),
-            "rope_scaling": getattr(config, "rope_scaling", None),
+            "rope_scaling": scaling_for_manifest(config),
             "attention_bias": getattr(config, "attention_bias", False),
             "attention_dropout": getattr(config, "attention_dropout", 0.0),
             "mlp_bias": getattr(config, "mlp_bias", False),
             "head_dim": getattr(config, "head_dim", None),
             "tie_word_embeddings": getattr(config, "tie_word_embeddings", False),
+            "layer_types": getattr(config, "layer_types", None),
+            # Token ids the stage config needs at construction (Phi3 sizes
+            # its embedding padding from pad_token_id).
+            "bos_token_id": getattr(config, "bos_token_id", None),
+            "pad_token_id": getattr(config, "pad_token_id", None),
         },
         artifact_version=1,
         source_config_hash=source_config_hash,
@@ -423,6 +566,7 @@ def export_shards_storage_int4(
     group_size: int = 128,
     base_model_id: str | None = None,
     source_config_hash: str = "",
+    adapter_id: str = "llama",
 ) -> ModelManifest:
     """Serialize an already-packed state dict as per-layer ``.safetensors``.
 
@@ -495,7 +639,7 @@ def export_shards_storage_int4(
         intermediate=config.intermediate_size,
         vocab_size=getattr(config, "vocab_size", 0),
         eos_token_id=getattr(config, "eos_token_id", 0),
-        rope_theta=getattr(config, "rope_theta", 10000.0),
+        rope_theta=rope_theta_from_config(config),
         dtype="fp16",
         tokenizer_file="tokenizer.json" if tokenizer_bytes is not None else None,
         tokenizer_hash=tokenizer_hash,
@@ -503,18 +647,24 @@ def export_shards_storage_int4(
         format="safetensors",
         quantization=quant_spec,
         base_model_id=base_model_id,
-        architecture="llama",
-        adapter_id="llama",
+        architecture=adapter_id,
+        adapter_id=adapter_id,
         architecture_config={
+            "runtime": "family-stage-v2",
             "hidden_act": getattr(config, "hidden_act", "silu"),
             "max_position_embeddings": getattr(config, "max_position_embeddings", 2048),
             "rms_norm_eps": getattr(config, "rms_norm_eps", 1e-6),
-            "rope_scaling": getattr(config, "rope_scaling", None),
+            "rope_scaling": scaling_for_manifest(config),
             "attention_bias": getattr(config, "attention_bias", False),
             "attention_dropout": getattr(config, "attention_dropout", 0.0),
             "mlp_bias": getattr(config, "mlp_bias", False),
             "head_dim": getattr(config, "head_dim", None),
             "tie_word_embeddings": getattr(config, "tie_word_embeddings", False),
+            "layer_types": getattr(config, "layer_types", None),
+            # Token ids the stage config needs at construction (Phi3 sizes
+            # its embedding padding from pad_token_id).
+            "bos_token_id": getattr(config, "bos_token_id", None),
+            "pad_token_id": getattr(config, "pad_token_id", None),
         },
         artifact_version=1,
         source_config_hash=source_config_hash or None,
@@ -800,7 +950,7 @@ def _export_model_storage_int4(
     staging = store / f".export-{cfg.model_id}-{secrets.token_hex(4)}"
     model_dir = staging / cfg.model_id
     try:
-        state = _load_source_state(cfg.source_dir)
+        state = adapter.normalize_state(_load_source_state(cfg.source_dir))
         if not state:
             raise ValueError(f"{cfg.source_dir} yielded no model weights")
         # Tied embeddings: synthesize lm_head so the last shard always carries it.
@@ -826,6 +976,7 @@ def _export_model_storage_int4(
             group_size=cfg.group_size,
             base_model_id=base_model_id,
             source_config_hash=config_hash,
+            adapter_id=adapter.architecture,
         )
         del state
         if cfg.json_progress:

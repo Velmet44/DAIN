@@ -17,6 +17,7 @@ from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 from transformers import PreTrainedTokenizerFast
 from transformers.models.llama.modeling_llama import LlamaForCausalLM
 
+from dain_node.families import rope_theta_from_config
 from dain_node.import_gguf import MARKER_FILE, import_gguf, load_marker, main
 from dain_node.shard_export import tiny_config
 
@@ -67,7 +68,7 @@ def write_tiny_gguf(path, *, layers: int = 8, arch: str = "llama") -> tuple[dict
         w.add_uint32("llama.attention.head_count", heads)
         w.add_uint32("llama.attention.head_count_kv", kv_heads)
         w.add_uint32("llama.rope.dimension_count", hidden // heads)
-        w.add_float32("llama.rope.freq_base", cfg.rope_theta)
+        w.add_float32("llama.rope.freq_base", rope_theta_from_config(cfg))
         w.add_uint32("llama.vocab_size", cfg.vocab_size)
         w.add_uint32("tokenizer.ggml.eos_token_id", cfg.eos_token_id)
         w.add_uint32("tokenizer.ggml.bos_token_id", cfg.bos_token_id)
@@ -105,7 +106,8 @@ def write_tiny_gguf(path, *, layers: int = 8, arch: str = "llama") -> tuple[dict
     # Real Llama-3.x GGUFs carry this rotary-inv-freq cache buffer; the
     # converter must drop it instead of failing the tensor-mapping check.
     head_dim = hidden // heads
-    inv_freq = 1.0 / (cfg.rope_theta ** (torch.arange(0, head_dim, 2).float() / head_dim))
+    theta = rope_theta_from_config(cfg)
+    inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2).float() / head_dim))
     w.add_tensor("rope_freqs.weight", inv_freq.numpy())
 
     w.write_header_to_file()

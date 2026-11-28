@@ -1,6 +1,7 @@
 # DAIN — Multi-Architecture Runtime Plan (S25)
 
-**Status: approved direction, pending execution (2026-11-28).**
+**Status: S25a–d implemented and unit-verified 2026-11-28; cross-component
+gate running. S25e (GPU pilot) pending hardware.**
 Owner goal: serve a **variety of current model families** — not "any model" —
 with the **same node setup on CPU, discrete GPU, and integrated GPU**, on the
 latest transformers line. This is the vehicle that finally completes the

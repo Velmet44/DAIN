@@ -254,8 +254,29 @@ def _load_llama_from_gguf(gguf: Path) -> LlamaForCausalLM:
     torch-CPU/Windows stack (verified against 4.46.3). ``load_gguf_checkpoint``
     + an explicit ``load_state_dict(assign=True)`` does the same job without
     accelerate and without copying the (potentially multi-GB) tensors.
+
+    transformers 5 requires a ``model_to_load`` skeleton for the GGUF→HF
+    tensor-name mapping (it derives the map from the model's own parameter
+    names). The skeleton is meta-constructed — allocation-free — with the
+    GGUF header's block count so every ``blk.N`` tensor maps; its weights
+    are never used.
     """
-    parsed = load_gguf_checkpoint(str(gguf), return_tensors=True)
+    reader = GGUFReader(str(gguf))
+    n_layers = 32
+    try:
+        field = reader.get_field("llama.block_count")
+        if field is not None:
+            n_layers = int(field.parts[field.data[0]])
+    except (IndexError, TypeError, ValueError):
+        pass
+    map_cfg = LlamaConfig(
+        num_hidden_layers=n_layers,
+        rope_parameters={"rope_theta": 10000.0, "rope_type": "default"},
+    )
+    with torch.device("meta"):
+        skeleton = LlamaForCausalLM(map_cfg)
+    parsed = load_gguf_checkpoint(str(gguf), return_tensors=True, model_to_load=skeleton)
+    del skeleton
     raw = {k: v for k, v in parsed["config"].items() if k != "_model_name_or_path"}
     config = LlamaConfig.from_dict(raw)
     model = LlamaForCausalLM(config)

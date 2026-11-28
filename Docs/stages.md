@@ -105,7 +105,7 @@ Runtime model (dev = everything on one machine):
 | S9 | Web client + deployment (GitHub Pages + public coordinator) | ✅ 2026-09-09 |
 | S10 | GPU pilot & measurement campaign | ✅ 2026-09-23 (CPU methodology pilot: harness + pilot-data.json + pilot-report.md; GPU Qwen2.5-7B re-run pending — no GPU on this host) |
 | S11 | (Stretch) MoE expert placement — OLMoE-1B-7B | ☐ |
-| S25 | Multi-architecture runtime: family matrix + transformers 5 + cpu/gpu/iGPU device tiers — plan: `Docs/plan-multi-architecture.md` | ☐ planned 2026-11-28 |
+| S25 | Multi-architecture runtime: family matrix (llama+qwen3+gemma3+mistral+phi3) + transformers 5.24.1 + cpu/gpu/iGPU device tiers — plan: \Docs/plan-multi-architecture.md\ | ✅ S25a-d 2026-11-28 (S25e GPU pilot pending hardware; real-model proofs done on CPU) |
 
 Post-S9 implementation sessions (not spec stages; they land real-model / ops
 work ahead of the pilot) — full detail in `Docs/log.md`:

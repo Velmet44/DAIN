@@ -77,7 +77,15 @@ def _software_info() -> SoftwareInfo:
 
         torchao_version = getattr(torchao, "__version__", "unknown")
         quant_schemes = ("int4_weight_only",)
-        adapters = ("llama",)
+        # Executable families are a runtime property, not a torchao one:
+        # advertise every family this build's stage runner supports so the
+        # coordinator's adapter gate routes each manifest to capable nodes.
+        try:
+            from dain_node.families import FAMILIES
+
+            adapters = tuple(sorted(FAMILIES))
+        except ImportError:
+            adapters = ("llama",)
 
         # CPU INT4 layout — always available when torchao can be imported.
         try:

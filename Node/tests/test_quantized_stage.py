@@ -134,6 +134,25 @@ class TestSelectDevice:
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         assert select_device(self._quant("int4_cpu")) == "cpu"
 
+    def test_legacy_xpu_when_no_cuda_but_xpu(self, monkeypatch) -> None:
+        # S25c device tiers: Intel iGPU/Arc via stock torch XPU backend.
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
+        assert select_device(self._manifest()) == "xpu"
+
+    def test_xpu_preferred_over_nothing_but_cuda_wins(self, monkeypatch) -> None:
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        monkeypatch.setattr(torch.xpu, "is_available", lambda: True)
+        assert select_device(self._manifest()) == "cuda:0"
+
+    def test_broken_xpu_probe_falls_back_to_cpu(self, monkeypatch) -> None:
+        def _boom() -> bool:
+            raise RuntimeError("no XPU runtime")
+
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+        monkeypatch.setattr(torch.xpu, "is_available", _boom)
+        assert select_device(self._manifest()) == "cpu"
+
 
 # ---------------------------------------------------------------------------
 # backend selection

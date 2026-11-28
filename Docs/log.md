@@ -2086,3 +2086,80 @@ Gates: docs-only session (plan + roadmap + this entry); no code changed,
 no pytest/ruff/build gates apply. Push still deferred per owner
 instruction — the last three work commits plus this one are local until
 the VM migration lands.
+## 2026-11-28 - S25 implemented (a-d): multi-architecture runtime, verified end-to-end, pushed
+
+Full S25 implementation (plan: Docs/plan-multi-architecture.md), S25a
+through S25d. Push deferred from the audit sessions is now lifted by the
+owner: this session ends with commit + push of everything.
+
+**S25a — family runtime on transformers 5.24.1 (Node).** `dain_node/
+families.py` (new): RuntimeFamily registry (config/model/rotary/norm
+classes, rope bridge, per-type hooks). `StageModel` builds stages from the
+family's own modules inside a meta-constructed model context with
+assign-loading, v5 rope dicts, defensive bare-tensor/tuple layer returns,
+explicit `cache=` kwarg, `_attn_implementation="eager"` pin. Verified: full
+Node suite green incl. all S5 parity tests (the v5 layout is numerically
+right). Found en route: v5 returns bare tensors (not tuples) when a cache
+is passed — the cause of the batch-2 revert's "unfixable" mismatch, which
+was never a dispatch problem.
+
+**S25b — Qwen3 + export generalization + placement/node guards.** Qwen3
+runtime family + export adapter; `export_hf_model` accepts any registered
+family (was llama-gated); tokenizer path already family-agnostic.
+Coordinator adapter gate already existed (`partition.py`) — the node side
+now advertises `supported_adapters=tuple(sorted(FAMILIES))`; StageModel
+refuses unknown runtime markers (`family-stage-v2`, legacy unmarked
+manifests accepted). Manifests record `adapter_id` + normalized arch
+config (rope, scaling, head_dim, layer_types, bos/pad ids). New: Qwen3
+synthetic parity tests (single-stage + split-pipeline logits/greedy).
+
+**Real-model proofs (owner-demanded, all green):**
+- Qwen3-0.6B (1.4GB, HF): exported 28 shards (rope_theta=1000000 bridged,
+  head_dim=128 recorded) → StageModel greedy decode produced coherent
+  English ("The capital of France is Paris…"; 24 tokens).
+- Qwen3 full path: coordinator + live node + SSE streaming → 12 tokens,
+  job completed, honest `queued`/`provisioning` status frames while the
+  cold model provisioned.
+- GGUF quant path: real TinyLlama Q4_K_M (638MB) → 22 shards + tokenizer
+  → stage forward finite logits. GGUF full path: coordinator + live node
+  in pagefile mode (host had 0.96GB free vs 2.1GB model — overcommit
+  admitted it) → 10 coherent chat tokens streamed, job completed, ledger
+  recorded flops=3.3e10 via the new fallback. A mid-run heartbeat
+  timeout exercised fault reassignment and the job still completed.
+- First GGUF full-path attempt failed honestly (queued 7 min, zero frames):
+  30s default queue_wait vs cold 2.1GB provision on 2 cores. Fixed in the
+  proof harness (longer deadline), not the product.
+
+**S25c — Gemma3 (adversarial family) + device tiers.** Nested rope,
+sliding/full alternation (every 6th layer), per-type masks + rotary,
+scaled embeddings, extra norms — all behind family hooks; sliding mask
+verified against v5's own `sliding_window_overlay` convention
+(`q-window < kv <= q`). Two genuine product gaps found and fixed:
+`bos`/`pad_token_id` were never recorded in manifests (Phi3 needs
+`pad_token_id` at construction) and `head_dim` must be explicit for
+families that require it. Test-side lesson recorded: Gemma3RMSNorm applies
+`(1 + w)`, not `× w` — the parity test initially used the Llama
+convention and failed; the runtime (which uses the family's own module)
+was right. Device tiers: cuda → torch.xpu (Intel iGPU/Arc, silent CPU
+fallback) → cpu, all probes guarded; 3 unit tests (incl. broken-probe
+fallback). XPU itself is untested-behind-probe (no Intel GPU on this
+host) — documented, no fake claims.
+
+**S25d — Mistral + Phi3 as near-zero-code proof.** Both reuse the base
+family with no overrides (Mistral fully standard; Phi3 fused qkv/gate_up
+projs correctly skip the per-projection INT4 filter and stay fp16).
+Synthetic parity tests green for both.
+
+**Ledger FLOP fallback (Common + Coordinator).** Static tables cannot
+scale to user-exported families: `flops_for_manifest` derives active
+params from manifest shard bytes (fp16 ÷ 2, storage-int4 ×4, packed
+TorchAO int4 ×2), still coordinator-observed. Coordinator falls back to
+it when the registry misses, else zero as before. 5 Common unit tests +
+1 coordinator ledger test green.
+
+**Gates (final tree):** Common 69 passed, Coordinator 165 passed, Node 106
+passed, Sim 27 passed (binding 9:21 re-run), Client untouched;
+ruff clean ×4; yamllint clean. Real-model proofs above (Qwen3 export +
+inference + full path; GGUF import + stage + full path) all OK.
+Delivery: single S25 commit + push of all 4 local commits (audit batch
+1/2, client, python 3.13, plan, this session).

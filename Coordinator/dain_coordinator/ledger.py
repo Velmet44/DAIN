@@ -29,6 +29,7 @@ from collections.abc import Callable
 from dain_common.accounting import (
     CreditWeights,
     estimate_prompt_tokens,
+    flops_for_manifest,
     flops_for_stages,
 )
 from dain_common.accounting import (
@@ -129,8 +130,20 @@ class Ledger:
         try:
             flops = flops_for_stages(job.model_id, n_layers, tokens_in + tokens_out)
         except (KeyError, ValueError):
-            log.warning("ledger_flops_unknown model=%s job=%s", job.model_id, job.job_id)
-            flops = 0.0
+            # S25: user-exported families are not reference models — derive
+            # from the job manifest's own shard bytes (still coordinator-
+            # observed, never node-claimed) instead of crediting zero FLOPs.
+            try:
+                flops = flops_for_manifest(
+                    job.manifest, n_layers, tokens_in + tokens_out
+                )
+            except (KeyError, ValueError, AttributeError):
+                log.warning(
+                    "ledger_flops_unknown model=%s job=%s",
+                    job.model_id,
+                    job.job_id,
+                )
+                flops = 0.0
         return LedgerEvent(
             node_id=node_id,
             job_id=job.job_id,

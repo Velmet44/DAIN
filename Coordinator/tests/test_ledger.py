@@ -117,6 +117,48 @@ def failed_job(jobs) -> str:
     return record.job_id
 
 
+def test_ledger_unknown_model_falls_back_to_manifest_bytes(client: TestClient) -> None:
+    # S25: user-exported families are not registry models — the ledger must
+    # derive FLOPs from the job manifest's shard bytes instead of zeroing.
+    jobs = client.app.state.jobs
+    ledger = client.app.state.ledger
+    manifest = MODEL.model_copy(
+        update={
+            "model_id": "qwen3-0.6b-real",
+            "shards": tuple(
+                s.model_copy(update={"model_id": "qwen3-0.6b-real", "size_bytes": 700_000_000})
+                for s in MODEL.shards
+            ),
+        }
+    )
+    record = jobs.create(
+        "qwen3-0.6b-real",
+        "Once upon a time",
+        {"max_tokens": 40, "temperature": 0.0},
+        manifest,
+        api_key=API_KEY,
+    )
+    jobs.mark_dispatched(record.job_id, "node-0", STAGES)
+    now = time.time()
+    job = jobs.get(record.job_id)
+    assert job is not None
+    job.stage_started_at = {0: now - 3.0, 1: now - 2.5, 2: now - 2.0}
+    job.stage_finished_at = {0: now - 2.5, 1: now - 2.0, 2: now}
+    jobs.on_token_batch(
+        TokenBatch(
+            job_id=record.job_id,
+            tokens=("h",) * 40,
+            is_final=True,
+            finish_reason="length",
+        )
+    )
+    events = [e for e in ledger.events_all() if e["job_id"] == record.job_id]
+    assert len(events) == 3
+    # 2.1GB fp16 → 1.05B params; every stage carries nonzero FLOPs.
+    assert all(e["flops_est"] > 0 for e in events)
+    assert all(e["outcome"] == TaskOutcome.SUCCESS.value for e in events)
+
+
 # -- emission & outcome derivation ----------------------------------------------
 
 

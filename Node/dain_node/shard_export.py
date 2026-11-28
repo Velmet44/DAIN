@@ -7,12 +7,12 @@ a fixed seed. Every node rebuilds identical weights, so the whole distributed
 pipeline is hermetic and parity-checkable without network or gated weights
 (spec §18 decision; TinyLlama/Qwen run through the same code path on real nodes).
 
-`export_hf_model` adds the real-model path: any Llama-family checkpoint from the
-Hugging Face Hub (e.g. Llama-3.2-3B, Llama-3.2-1B, TinyLlama-1.1B) is sharded the
-same way, in fp32 or fp16. Its fast tokenizer (`tokenizer.json`) is stored next
-to the shards and served by the coordinator; the manifest records the digest so
-nodes verify the download (spec §11). Qwen2-family models are not supported yet
-— the node kernels are Llama-only (see Docs/stages.md S10).
+`export_hf_model` adds the real-model path: any decoder checkpoint whose
+`model_type` is in the runtime family registry (llama, qwen3, ...) is sharded
+the same way, in fp32 or fp16. Its fast tokenizer (`tokenizer.json`) is stored
+next to the shards and served by the coordinator; the manifest records the
+digest so nodes verify the download (spec §11), plus `adapter_id` and the
+normalized architecture config so stages rebuild the right family's modules.
 """
 
 from __future__ import annotations
@@ -26,6 +26,13 @@ from dain_common.schemas import ModelManifest, ShardRef
 from safetensors.torch import save_file
 from transformers.models.llama.configuration_llama import LlamaConfig
 from transformers.models.llama.modeling_llama import LlamaForCausalLM
+
+from dain_node.families import (
+    FAMILIES,
+    rope_parameters_for,
+    rope_theta_from_config,
+    scaling_for_manifest,
+)
 
 DEV_MODEL_ID = "dain-tiny-16L"
 DTYPE = torch.float32
@@ -49,7 +56,7 @@ def tiny_config(layers: int = 16, hidden: int = 64) -> LlamaConfig:
         eos_token_id=0,
         bos_token_id=1,
         tie_word_embeddings=False,
-        rope_theta=10000.0,
+        rope_parameters=rope_parameters_for(10000.0, None),
     )
 
 
@@ -122,8 +129,25 @@ def _write_shards(
         intermediate=config.intermediate_size,
         vocab_size=config.vocab_size,
         eos_token_id=config.eos_token_id,
-        rope_theta=config.rope_theta,
+        rope_theta=rope_theta_from_config(config),
         dtype=dtype_label,
+        adapter_id=getattr(config, "model_type", None) or "llama",
+        architecture=getattr(config, "model_type", None),
+        architecture_config={
+            "runtime": "family-stage-v2",
+            "hidden_act": getattr(config, "hidden_act", "silu"),
+            "max_position_embeddings": getattr(config, "max_position_embeddings", 2048),
+            "rms_norm_eps": getattr(config, "rms_norm_eps", 1e-6),
+            "rope_scaling": scaling_for_manifest(config),
+            "attention_bias": getattr(config, "attention_bias", False),
+            "attention_dropout": getattr(config, "attention_dropout", 0.0),
+            "mlp_bias": getattr(config, "mlp_bias", False),
+            "head_dim": getattr(config, "head_dim", None),
+            "tie_word_embeddings": getattr(config, "tie_word_embeddings", False),
+            "layer_types": getattr(config, "layer_types", None),
+            "bos_token_id": getattr(config, "bos_token_id", None),
+            "pad_token_id": getattr(config, "pad_token_id", None),
+        },
         tokenizer_file="tokenizer.json" if tokenizer_bytes is not None else None,
         tokenizer_hash=tokenizer_hash,
         shards=tuple(shards),
@@ -163,28 +187,34 @@ def export_hf_model(
     model_id: str,
     name: str | None = None,
     hf_name: str | None = None,
-    model: LlamaForCausalLM | None = None,
+    model=None,
     tokenizer: object | None = None,
     layers_per_shard: int = 4,
     dtype: str = "fp16",
 ) -> ModelManifest:
-    """Export a real Llama-family checkpoint to the same shard format.
+    """Export a real decoder-only checkpoint to the same shard format.
 
-    Pass `model`/`tokenizer` directly for hermetic tests, or leave them None and
-    give `hf_name` to pull both from the Hugging Face Hub. The model is sharded
-    in the requested dtype; the tokenizer `tokenizer.json` is embedded in the
-    model dir and its sha256 recorded in the manifest so nodes verify it.
+    Any family in the runtime registry (`dain_node.families.FAMILIES`) is
+    accepted — the exporter records `adapter_id` + the normalized
+    architecture config, and the stage runner rebuilds that family's own
+    modules. Pass `model`/`tokenizer` directly for hermetic tests, or leave
+    them None and give `hf_name` to pull both from the Hugging Face Hub
+    (or a local directory). The model is sharded in the requested dtype;
+    the tokenizer `tokenizer.json` is embedded in the model dir and its
+    sha256 recorded in the manifest so nodes verify it.
     """
     if model is None:
         if not hf_name:
             raise ValueError("provide either `model` or `hf_name`")
-        model = LlamaForCausalLM.from_pretrained(hf_name, torch_dtype=torch.float32)
+        from transformers import AutoModelForCausalLM
+
+        model = AutoModelForCausalLM.from_pretrained(hf_name, torch_dtype=torch.float32)
     model.eval()
     config = model.config
     model_type = getattr(config, "model_type", None)
-    if model_type != "llama":
+    if model_type not in FAMILIES:
         raise ValueError(
-            f"export_hf_model currently supports Llama-family models only (got {model_type!r})"
+            f"export_hf_model supports {sorted(FAMILIES)} (got {model_type!r})"
         )
 
     if tokenizer is None:
@@ -195,6 +225,15 @@ def export_hf_model(
     tokenizer_hash = hashlib.sha256(tokenizer_bytes).hexdigest()
 
     state: dict[str, torch.Tensor] = dict(model.state_dict())
+    # Wrapper-nested text towers (Gemma3's `model.language_model.*`) are
+    # remapped once here onto the family-neutral `model.*` shard naming —
+    # same rule as ModelAdapter.normalize_state in model_export.
+    if model_type == "gemma3_text":
+        _prefix = "model.language_model."
+        state = {
+            ("model." + k[len(_prefix):] if k.startswith(_prefix) else k): v
+            for k, v in state.items()
+        }
     # Tied embeddings (Llama 1B/3B tie by default): state_dict holds one shared
     # tensor under both keys, but synthesize a copy defensively so the last
     # shard always carries lm_head.

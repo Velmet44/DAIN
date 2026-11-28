@@ -104,6 +104,36 @@ def flops_for_stages(model_id: str, n_layers: int, tokens: int) -> float:
     return 2.0 * (spec.params_active / spec.layers) * n_layers * tokens
 
 
+def flops_for_manifest(manifest, n_layers: int, tokens: int) -> float:
+    """First-order FLOPs for a model with no static registry entry (S25).
+
+    Any exported family lands here: user exports (``qwen3-0.6b-real``) are not
+    reference models, so the static table cannot know them. Active parameters
+    are derived from the manifest's own materialized shard bytes
+    (coordinator-observed, never node-claimed — the §15 trust rule holds):
+    fp16/fp32 shards load as-is, storage-INT4 shards expand ~4× to fp16 at
+    node load, packed TorchAO INT4 shards hold ~0.5 byte/param.
+    """
+    if tokens < 0:
+        raise ValueError("tokens must be >= 0")
+    layers = getattr(manifest, "layers", 0) or 0
+    if not 0 < n_layers <= max(layers, n_layers):
+        raise ValueError(f"n_layers must be in (0, {layers}]")
+    total = float(sum(getattr(s, "size_bytes", 0) for s in manifest.shards))
+    if total <= 0:
+        raise ValueError("manifest records no shard bytes")
+    quant = getattr(manifest, "quantization", None)
+    backend = getattr(quant, "backend", "none") if quant is not None else "none"
+    if backend == "storage_int4":
+        total *= 4.0
+    elif getattr(manifest, "format", None) == "torch_pt" and backend not in ("none", None):
+        total *= 2.0
+    dtype_label = str(getattr(manifest, "dtype", "fp32") or "fp32").lower()
+    bytes_per_param = 2.0 if dtype_label in ("fp16", "bf16") else 4.0
+    params = total / bytes_per_param
+    return 2.0 * (params / max(layers, 1)) * n_layers * tokens
+
+
 def estimate_prompt_tokens(prompt: str) -> int:
     """Deterministic coordinator-side `tokens_in` estimate for the ledger.
 
