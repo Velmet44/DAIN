@@ -2163,3 +2163,11 @@ ruff clean ×4; yamllint clean. Real-model proofs above (Qwen3 export +
 inference + full path; GGUF import + stage + full path) all OK.
 Delivery: single S25 commit + push of all 4 local commits (audit batch
 1/2, client, python 3.13, plan, this session).
+## 2026-11-28 - CI fix: setup-uv has no v10 major tag
+
+The S25 push's CI + Release runs failed at "Set up job" with `Unable to
+resolve action astral-sh/setup-uv@v10` — upstream never published a `v10`
+major tag (only full versions like v10.4.0), unlike checkout/setup-node
+which do maintain theirs. Pinned all five setup-uv uses to `v10.4.0`
+(ci.yml ×4, release-node.yml ×1); yamllint clean. Gates: workflow-only
+change; re-push re-runs the full CI + release verification.
