@@ -29,54 +29,29 @@ const EXAMPLES = [
 const STREAM_FLUSH_MS = 60;
 
 /**
- * Compose the ChatML prompt for Qwen3. With /no_think appended to the latest
- * user turn, the model continues directly with the answer (no empty think
- * block appears in the generated text). The assistant prefix
- * ` thinking\n\n response\n\n` pre-fills the empty thinking block so the
- * first emitted token is the answer word. No system prompt is the default
- * (the empty DEFAULT_SYSTEM_PROMPT disables it); users may still add one in
- * Settings if desired.
+ * Compose the raw-completion prompt the coordinator expects: optional system
+ * preamble + a User/Assistant transcript. With history off, only the latest
+ * user message is included.
  *
- * The latest user message gets `/no_think` appended so the model answers
- * straight away. If there are multiple turns and /no_think is not desired,
- * remove it from the last turn's content before passing to this function.
+ * The default system prompt is empty (see DEFAULT_SYSTEM_PROMPT in storage.ts),
+ * so the model receives a plain User/Assistant transcript and continues the
+ * conversation as natural text. Users can still add a custom system prompt in
+ * Settings if desired.
  */
 export function buildPrompt(
   messages: ChatMessage[],
   systemPrompt: string,
   sendHistory: boolean,
 ): string {
-  // Collect all messages that have content and no error status.
   const usable = messages.filter((m) => m.content && !m.stats?.error);
-  // If history is off, keep only the newest user message (the one we just sent).
   const turns = sendHistory ? usable : usable.slice(-1);
   const lines: string[] = [];
-
-  // Emit a system message only if a non-empty system prompt is configured.
-  if (systemPrompt.trim()) {
-    lines.push(`<start_of_turn>system</start_of_turn>`);
-    lines.push(systemPrompt.trim());
+  if (systemPrompt.trim()) lines.push(systemPrompt.trim());
+  for (const m of turns) {
+    lines.push(m.role === "user" ? `User: ${m.content}` : `Assistant: ${m.content}`);
   }
-
-  // Emit each user/assistant turn as ChatML. The latest user message gets
-  // `/no_think` so the model continues with the answer instead of emitting
-  // an empty <think> block.
-  turns.forEach((m, i) => {
-    const role = m.role === "user" ? "user" : "assistant";
-    // Attach /no_think to the final user turn only (the one the user just sent).
-    const content = i === turns.length - 1 && m.role === "user"
-      ? `${m.content} /no_think`
-      : m.content;
-    lines.push(`<start_of_turn>${role}</start_of_turn>`);
-    lines.push(content);
-  });
-
-  // Pre-fill the empty thinking block so the first emitted token is the
-  // answer word rather than starting a <think> section.
-  lines.push("<start_of_turn>assistant</start_of_turn>");
-  lines.push("thinking\n\n response\n\n");
-
-  return lines.join("\n");
+  lines.push("Assistant:");
+  return lines.join("\n\n");
 }
 
 export function ChatView({ conv, settings, onModelPicked, onPatch, onConnected }: Props) {

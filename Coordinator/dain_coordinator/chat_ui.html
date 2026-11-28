@@ -147,12 +147,9 @@ async function send() {
 
   const payload = {
     model_id: model,
-    // ChatML prompt with /no_think on the latest user turn so the model
-    // answers directly (no empty  thinking block). The assistant prefix
-    // `thinking\n\n response\n\n` is pre-filled so the first emitted token
-    // is the answer word. No system prompt by default (the demo uses an
-    // empty system preamble).
-    prompt: `<start_of_turn>user</start_of_turn>\n${text} /no_think\n<start_of_turn>assistant</start_of_turn>\nthinking\n\n response\n\n`,
+    // Wrap a bare question so the base model sees the same transcript shape
+    // the web client sends; a raw prompt is continued as free text.
+    prompt: `User: ${text}\n\nAssistant:`,
     max_tokens: Math.max(1, Math.min(512, parseInt($("maxTokens").value, 10) || 24)),
     temperature: Math.max(0, Math.min(2, parseFloat($("temp").value) || 0.7)),
     stream: true,
