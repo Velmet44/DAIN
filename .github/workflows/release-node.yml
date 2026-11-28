@@ -114,7 +114,7 @@ jobs:
           # fails git auth with a cryptic error pages later).
           ssh-keygen -l -f $keyFile 2>$null | Out-Null
           if ($LASTEXITCODE -ne 0) {
-            Write-Host "::warning::BUCKET_SSH_KEY is not a valid key - bucket manifest stays stale; re-store the secret"
+            Write-Host "::warning::BUCKET_SSH_KEY_B64 is not a valid key - bucket manifest stays stale; re-store the secret"
             Remove-Item $keyFile -Force
             exit 0
           }

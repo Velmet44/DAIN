@@ -2222,8 +2222,9 @@ one floating `latest` release. Push is lifted (deploying the demo stack).
   `latest`, then the release job re-syncs the bucket manifest (version +
   hash from the just-published asset). Donor `scoop install`/`scoop
   update dainnode` always lands the newest build with zero manual steps.
-  Remaining manual piece: a fine-grained PAT (contents: read+write on
-  scoop-bucket) stored as BUCKET_PAT, else the sync step warns + skips.
+  Remaining manual piece (SUPERSEDED — see next entry: SSH deploy key +
+  BUCKET_SSH_KEY_B64 used instead, no owner action needed): was a
+  fine-grained PAT stored as BUCKET_PAT.
 - Gates: PS parser validation clean on all three edited scripts;
   yamllint clean; installer executed green twice (install + idempotent
   re-run). No app (node/inference) runs per owner instruction. CI on the
@@ -2241,3 +2242,30 @@ one floating `latest` release. Push is lifted (deploying the demo stack).
   Velmet44/scoop-bucket) stored as the `BUCKET_PAT` repo secret — until
   then every push orphans the bucket manifest and it needs a manual
   re-sync (download asset, hash, bump version, push bucket).
+## 2026-11-28 - Bucket sync via SSH deploy key (no PAT, no web UI)
+
+Owner asked whether gh CLI suffices — yes, and better: the sync now uses
+an SSH deploy key (write access, scoop-bucket repo only) instead of a PAT.
+`gh api repos/.../keys` registered it, `gh secret set` stored the
+private half (BUCKET_SSH_KEY, later superseded — see below); zero browser
+involved and nothing for the owner to click.
+
+Hard part was the secret transport, found the honest way: the first
+stored key arrived corrupted (`ssh-keygen: not a key file` on the
+runner). Proved CRLF-vs-LF innocent locally, then eliminated the whole
+class: the private key is base64-encoded to one ASCII line before storage
+(secret `BUCKET_SSH_KEY_B64`) and decoded with `FromBase64String` in the
+workflow, with an `ssh-keygen -l` format gate that fails loud
+(warning + skip) instead of dying pages later. Single ASCII line =
+immune to every newline/encoding mangler in the chain.
+
+- New secret `BUCKET_SSH_KEY_B64` (single-line base64); deploy key
+  replaced to match; old `BUCKET_SSH_KEY` (corrupt value) deleted.
+- Sync step hardened end to end: key-format validation, clone failure
+  and push failure both degrade to warnings — a bucket problem can
+  never fail an already-published release again.
+- Verified live: release run synced the bucket itself to
+  2026.11.28.110700 with a fresh hash (bucket manifest matches the new
+  `latest` publish exactly). The loop is fully autonomous: push →
+  CI → release → bucket sync → `scoop update` picks it up.
+- Gates: yamllint clean; release green on the proving run.
