@@ -82,3 +82,48 @@ jobs:
           }
           & powershell -ExecutionPolicy Bypass -File $publish @argsList
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sync scoop bucket (auto-update donor installs)
+        env:
+          # Fine-grained PAT (Contents: read+write on Velmet44/scoop-bucket).
+          # Absent on first runs: the bucket sync is skipped, never failing
+          # the release itself.
+          BUCKET_PAT: ${{ secrets.BUCKET_PAT }}
+        run: |
+          $zipPath = Join-Path $PWD "Builds\${{ steps.version.outputs.zipname }}"
+          $rel = Invoke-RestMethod "https://api.github.com/repos/Velmet44/DAIN/releases/tags/latest"
+          if ($rel.published_at -notmatch '(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})') {
+            Write-Host "Cannot parse published_at, skipping bucket sync"
+            exit 0
+          }
+          $ver = "$($Matches[1]).$($Matches[2]).$($Matches[3]).$($Matches[4])$($Matches[5])$($Matches[6])"
+          $sha = (Get-FileHash -LiteralPath $zipPath -Algorithm SHA256).Hash.ToLower()
+          Write-Host "Bucket sync: version=$ver sha256=$($sha.Substring(0,12))..."
+          git ls-remote https://github.com/Velmet44/scoop-bucket.git HEAD 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Bucket repo does not exist yet - skipping (create it, then re-run)"
+            exit 0
+          }
+          if (-not $env:BUCKET_PAT) {
+            Write-Host "::warning::BUCKET_PAT secret not set - bucket manifest is now stale; donor installs will fail hash check until synced"
+            exit 0
+          }
+          $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "bucket"
+          if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+          git clone "https://x-access-token:$env:BUCKET_PAT@github.com/Velmet44/scoop-bucket.git" $tmp
+          $manifest = Join-Path $tmp "bucket\dainnode.json"
+          $json = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
+          $json.version = $ver
+          $json.architecture.'64bit'.hash = $sha
+          [System.IO.File]::WriteAllText(
+            $manifest,
+            ($json | ConvertTo-Json -Depth 10),
+            (New-Object System.Text.UTF8Encoding($false))
+          )
+          Push-Location $tmp
+          git config user.name "DAIN Release CI"
+          git config user.email "Velmet44@users.noreply.github.com"
+          git add "bucket/dainnode.json"
+          git commit -m "dainnode: $ver (auto-sync from DAIN release)" | Out-Null
+          git push origin main
+          Pop-Location
