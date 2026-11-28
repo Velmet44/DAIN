@@ -9,7 +9,8 @@ import { defaultMaxTokens } from "./api";
 import { logInfo, logWarn } from "./logs";
 
 const CHATS_KEY = "dain:chats:v1";
-const SETTINGS_KEY = "dain:settings:v1";
+const SETTINGS_KEY = "dain:settings:v2";
+const LEGACY_SETTINGS_KEY = "dain:settings:v1";
 const META_SNAPSHOT_KEY = "dain:meta:v1";
 
 export interface CoordinatorMeta {
@@ -21,14 +22,11 @@ export interface CoordinatorMeta {
 const MAX_CHATS = 50;
 const MAX_MESSAGES_PER_CHAT = 200;
 
-export const DEFAULT_SYSTEM_PROMPT = [
-  "You are a helpful, knowledgeable assistant running on DAIN, a distributed",
-  "AI inference network. Answer accurately and directly.",
-  "Prefer clear structure: short paragraphs, bullet lists for enumerations,",
-  "fenced code blocks with a language tag for code.",
-  "State uncertainty openly instead of guessing, and ask a clarifying question",
-  "when the request is ambiguous. Keep answers as short as the question allows.",
-].join(" ");
+// Demo posture: no system preamble. The node runs a small base model on CPU,
+// where every prompt token costs prefill time, and the public coordinator has a
+// 30 s response cap. A bare `User: ... / Assistant:` transcript keeps the first
+// token inside that window. Users can still add a prompt in Settings.
+export const DEFAULT_SYSTEM_PROMPT = "";
 
 export function defaultSettings(url: string, apiKey: string, model: string): ClientSettings {
   return {
@@ -51,35 +49,64 @@ function readJson<T>(key: string): T | null {
   }
 }
 
+function mergeStored(
+  settings: ClientSettings,
+  stored: Partial<ClientSettings>,
+  envUrl: string,
+  envKey: string,
+): void {
+  for (const key of Object.keys(settings) as (keyof ClientSettings)[]) {
+    const value = stored[key];
+    if (value !== undefined && value !== null && `${value}` !== "") {
+      // The launcher bakes env defaults into the bundle: a fresh page load
+      // must honor them over a stale stored URL/key from a previous run.
+      if (key === "url" && envUrl && value !== envUrl) {
+        logInfo("settings: env-provided URL wins over stored value");
+        continue;
+      }
+      if (key === "apiKey" && envKey && value !== envKey) {
+        logInfo("settings: env-provided API key wins over stored value");
+        continue;
+      }
+      (settings[key] as unknown) = value;
+    }
+  }
+}
+
 export function loadSettings(
   url: string,
   apiKey: string,
   model: string,
 ): ClientSettings {
-  const stored = readJson<Partial<ClientSettings>>(SETTINGS_KEY);
   const settings = { ...defaultSettings(url, apiKey, model) };
+  const stored = readJson<Partial<ClientSettings>>(SETTINGS_KEY);
   if (stored) {
-    for (const key of Object.keys(settings) as (keyof ClientSettings)[]) {
-      const value = stored[key];
-      if (value !== undefined && value !== null && `${value}` !== "") {
-        // The launcher bakes env defaults into the bundle: a fresh page load
-        // must honor them over a stale stored URL/key from a previous run.
-        if (key === "url" && url && value !== url) {
-          logInfo("settings: env-provided URL wins over stored value");
-          continue;
-        }
-        if (key === "apiKey" && apiKey && value !== apiKey) {
-          logInfo("settings: env-provided API key wins over stored value");
-          continue;
-        }
-        (settings[key] as unknown) = value;
-      }
-    }
+    mergeStored(settings, stored, url, apiKey);
     return settings;
   }
-  // First run on the v1 schema: adopt user-edited values from the pre-sidebar
-  // client (JSON-encoded [value, userEdited] pairs) so an upgrade never loses
-  // the configured coordinator URL/key/model.
+  // v1 -> v2: keep the connection identity, but let the new demo defaults
+  // (no system prompt, 24 max tokens) replace the old long preamble and
+  // 64-token reply budget already stored on devices.
+  const v1 = readJson<Partial<ClientSettings>>(LEGACY_SETTINGS_KEY);
+  if (v1) {
+    mergeStored(
+      settings,
+      {
+        url: v1.url,
+        apiKey: v1.apiKey,
+        modelId: v1.modelId,
+        sendHistory: v1.sendHistory,
+      },
+      url,
+      apiKey,
+    );
+    saveSettings(settings);
+    logInfo("settings: migrated v1 -> v2 (short demo prompt)");
+    return settings;
+  }
+  // First run on the pre-v1 schema: adopt user-edited values from the
+  // pre-sidebar client (JSON-encoded [value, userEdited] pairs) so an upgrade
+  // never loses the configured coordinator URL/key/model.
   for (const [key, legacy] of [
     ["url", "dain:base_url"],
     ["apiKey", "dain:api_key"],

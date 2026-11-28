@@ -2325,3 +2325,31 @@ know about either:
   shards and identity are preserved via the manifest's `persist` list.
 - Script parse-checked; the public command is unchanged:
   `irm https://raw.githubusercontent.com/Velmet44/DAIN/main/Scripts/install-node.ps1 | iex`
+
+## 2026-11-28 - Demo chat tuning: bare prompts, 24-token replies, 30 s public cap
+
+Two demo failures measured with a live SSE client against the public URL:
+
+- "Gibberish" was base-model completion, not corrupt int4 weights. The client
+  prepended a ~70-token system preamble and sent it as raw text; Qwen3-0.6B
+  (base, not Instruct) continued the transcript instead of answering. A plain
+  prompt through the same node produced coherent English.
+- "Network error" at ~30 s is the public path, not the coordinator. Tokens
+  arrived every ~0.5 s and the socket still closed 30.0 s after the response
+  started (31.28 s with response start 1.23 s; 32.51 s with start 2.55 s).
+  Direct `127.0.0.1:8000` on the Nest completed 100 tokens + `[DONE]`. The
+  coordinator sees the socket close and records `client disconnected`
+  (`compute_seconds=30.0`). The React client's 30 s idle watchdog is a second,
+  matching limit.
+
+Demo changes:
+
+- Client default system prompt is now empty; requests are a bare
+  `User: ... / Assistant:` transcript. Settings key bumped v1 -> v2 with a
+  migration that keeps only the connection identity, so devices drop the old
+  preamble and 64-token budget.
+- Default max tokens 64 -> 24 in the client, the Pages workflow, and the
+  built-in `/msg` UI (which now wraps bare questions in the same transcript).
+- `npm run build` passes. The 30 s cap is external; short replies keep a stream
+  inside it. Real fixes remain: ChatML/Instruct model, and raising the tunnel
+  timeout or making SSE resumable.

@@ -34,7 +34,7 @@ jobs:
       VITE_API_URL: ${{ vars.DAIN_API_URL }}
       VITE_API_KEY: ${{ secrets.DAIN_API_KEY }}
       VITE_MODEL_ID: ${{ vars.DAIN_MODEL_ID || 'dain-tiny-16L' }}
-      VITE_DEFAULT_MAX_TOKENS: ${{ vars.DAIN_DEFAULT_MAX_TOKENS || '64' }}
+      VITE_DEFAULT_MAX_TOKENS: ${{ vars.DAIN_DEFAULT_MAX_TOKENS || '24' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

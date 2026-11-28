@@ -51,7 +51,8 @@ export interface ClusterStatus {
   active_jobs: number;
 }
 
-const DEFAULT_MAX_TOKENS = import.meta.env.VITE_DEFAULT_MAX_TOKENS || "64";
+// Keep demo replies inside the public coordinator's 30 s response window.
+const DEFAULT_MAX_TOKENS = import.meta.env.VITE_DEFAULT_MAX_TOKENS || "24";
 
 /** Upper bound for plain fetches (model list, dashboard poll): a hung
  * coordinator must never block the UI forever. */
@@ -107,7 +108,7 @@ export function defaultModel(): string {
 }
 
 export function defaultMaxTokens(): number {
-  return Number.parseInt(DEFAULT_MAX_TOKENS, 10) || 64;
+  return Number.parseInt(DEFAULT_MAX_TOKENS, 10) || 24;
 }
 
 /** S23: the published coordinator-metadata document. Defaults to the same-

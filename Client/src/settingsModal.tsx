@@ -33,7 +33,7 @@ export function SettingsModal({ settings, onSave, onClose }: Props) {
       `history=${draft.sendHistory}`,
       `systemPrompt=${draft.systemPrompt ? `${draft.systemPrompt.length} chars` : "(none)"}`,
     );
-    onSave({ ...draft, maxTokens: Math.max(1, Math.min(512, Math.round(draft.maxTokens) || 512)) });
+    onSave({ ...draft, maxTokens: Math.max(1, Math.min(512, Math.round(draft.maxTokens) || 24)) });
     onClose();
   };
 
