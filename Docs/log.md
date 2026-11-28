@@ -2283,3 +2283,29 @@ means a fresh id next restart — never a dead donor). Same hardening for
 after transient locks with a clean round-trip load; full Node suite
 106 passed; ruff clean. Delivery: committed, push explicitly deferred
 per owner instruction (release rebuilds on push).
+## 2026-11-28 - Stale bucket "outage" was a log-reading artifact; sync was working
+
+Chased a phantom for several release cycles: every run's log appeared to
+say `BUCKET_SSH_KEY_B64 secret not set` / `is not a valid key`. Cause of
+the misread: `gh run view --log` echoes the entire `pwsh` script source
+before executing it, so grepping for `::warning::` matched the *source
+lines that contain the warnings*, not emitted warnings. The step was
+succeeding the whole time; its real output line is
+`Bucket sync: version=<v> sha256=<hash>...`.
+
+- Direct proof instead of another build: fetched the bucket manifest and
+  the `latest` release. Manifest `2026.11.28.145952`, hash
+  `253b5455fd28...`, URL `.../download/latest/DainNode-windows-x64.zip`
+  matches the release asset digest byte for byte. Sync loop is healthy.
+- Deploy key rotated once more (old keys deleted from
+  `Velmet44/scoop-bucket`); secret re-stored as single-line base64.
+- Debug workflow and temporary test secrets removed; repo back to just
+  `BUCKET_SSH_KEY_B64` + `DAIN_API_KEY`.
+- Rule for next time: verify distribution by fetching the bucket JSON and
+  comparing hashes, never by grepping workflow logs. One HTTP call beats
+  a five-minute rebuild.
+- Laptop remediation for already-cached installs:
+  `scoop cache rm dainnode` then `scoop update dainnode`. Scoop keys its
+  download cache on URL+version, and our `latest` asset is replaced in
+  place, so a warm cache can silently reinstall the old zip. Permanent
+  cache bypass still to be designed.
