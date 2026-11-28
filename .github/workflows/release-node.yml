@@ -15,14 +15,11 @@ name: Release DainNode
 # job MUST run on a Windows runner — a Linux runner cannot produce it.
 
 on:
+  # Every push to main rebuilds and replaces the single rolling release
+  # (v1.0.0, version pinned in Node/dain_node/__init__.py). Rapid push
+  # bursts are collapsed by the concurrency group below.
   push:
     branches: [main]
-    paths:
-      - "Node/**"
-      - "Common/**"
-      - "Scripts/build-node.ps1"
-      - "Scripts/publish-release.ps1"
-      - ".github/workflows/release-node.yml"
   workflow_dispatch:
 
 permissions:
@@ -30,7 +27,10 @@ permissions:
 
 concurrency:
   group: release-node
-  cancel-in-progress: false
+  # With every-push triggering, consecutive commits would otherwise stack
+  # serial 4-minute builds; cancel the in-flight run and publish only the
+  # newest commit's files instead.
+  cancel-in-progress: true
 
 jobs:
   release:
