@@ -2309,3 +2309,19 @@ succeeding the whole time; its real output line is
   download cache on URL+version, and our `latest` asset is replaced in
   place, so a warm cache can silently reinstall the old zip. Permanent
   cache bypass still to be designed.
+## 2026-11-28 - Installer: cache-proof and lock-proof updates
+
+Two failure modes removed from the one-liner itself, so a donor never has to
+know about either:
+
+- `scoop cache rm dainnode` runs before every install/update. Scoop keys
+  its download cache on URL+version and the rolling `latest` asset is
+  replaced in place, so a warm cache could silently reinstall an old zip
+  even with a current manifest. The cache entry is now always dropped.
+- A running node is stopped before the update. Onedir keeps
+  `DainNode.exe` and its DLLs open, and Windows refuses to replace locked
+  files; the installer now stops `DainNode`, waits for exit, updates, and
+  restarts it automatically if it was running (or with `-Run`). Config,
+  shards and identity are preserved via the manifest's `persist` list.
+- Script parse-checked; the public command is unchanged:
+  `irm https://raw.githubusercontent.com/Velmet44/DAIN/main/Scripts/install-node.ps1 | iex`

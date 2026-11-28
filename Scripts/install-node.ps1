@@ -30,6 +30,18 @@ function Ensure-Scoop {
 Write-Host "== DainNode install ==" -ForegroundColor Cyan
 Ensure-Scoop
 
+# An onedir install keeps DainNode.exe and its DLLs open while the node runs;
+# Windows refuses to replace locked files, which would fail the update. Stop a
+# running node first and remember to bring it back afterwards.
+$wasRunning = $false
+$nodeProcs = Get-Process -Name "DainNode" -ErrorAction SilentlyContinue
+if ($nodeProcs) {
+    $wasRunning = $true
+    Write-Host "  Stopping running node so the update can replace its files..."
+    $nodeProcs | Stop-Process -Force -ErrorAction Stop
+    $nodeProcs | Wait-Process -Timeout 15 -ErrorAction SilentlyContinue
+}
+
 # Refresh Scoop itself + all bucket metadata so the install below always
 # resolves the newest published build (the release is rolling).
 Write-Host "  Refreshing Scoop and buckets..."
@@ -40,6 +52,12 @@ if (-not $hasBucket) {
     Write-Host "  Adding bucket: $BucketUrl"
     scoop bucket add dain $BucketUrl
 }
+
+# Scoop keys its download cache on URL + version, and the rolling `latest`
+# release replaces the asset in place. A warm cache therefore reinstalls an
+# old zip even when the manifest is current. Always drop the cached download
+# for this app before installing/updating so every run fetches the new build.
+scoop cache rm dainnode 2>$null | Out-Null
 
 $hasApp = scoop list 2>$null | Select-String -Pattern "^dainnode\s"
 if ($hasApp) {
@@ -79,9 +97,12 @@ Write-Host "  Installed: $exe" -ForegroundColor Green
 Write-Host "  Coordinator: $CoordUrl"
 Write-Host "  Config (kept across updates): $cfgPath"
 Write-Host ""
-Write-Host "  Run it: dainnode"
 Write-Host "  First run downloads the model and warms up - leave it running."
 Write-Host ""
-if ($Run) {
+if ($Run -or $wasRunning) {
+    Write-Host "  Starting node..."
     Start-Process -FilePath $exe -WorkingDirectory $prefix
+    Write-Host "  Node restarted with the new build." -ForegroundColor Green
+} else {
+    Write-Host "  Run it: dainnode"
 }
