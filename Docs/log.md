@@ -2184,3 +2184,47 @@ PowerShell 5.1 mangles UTF-8 em-dashes in .ps1 files without a BOM (first
 version failed to parse; fixed). README donate flow now shows the
 one-liner. Gates: installer executed green on this machine; docs line
 reviewed.
+## 2026-11-28 - Scoop distribution + single latest release + demo hardening
+
+Owner direction: existing install methods only; Scoop as the real channel;
+one floating `latest` release. Push is lifted (deploying the demo stack).
+
+- Release retargeted to one floating tag `latest` + stable asset name
+  `DainNode-windows-x64.zip` (release-node.yml, build-node.ps1 -ZipName,
+  publish-release.ps1 -ZipName + no version-file rewrite for `latest`).
+  Old v1.0.0 release + tag deleted (local + remote); only `latest` remains.
+- New bucket repo Velmet44/scoop-bucket, manifest bucket/dainnode.json:
+  version = release published_at as YYYY.MM.DD.HHMMSS (checkver regex +
+  replace derive the identical string, so scoop update detection matches
+  what CI publishes — verified equal), stable download URL, real sha256,
+  extract_dir dropped (upstream zip is flat — caught by the installer
+  test), persist = config.json + shard_cache + node_state.json (token,
+  810MB shards and identity survive updates), bin shim `dainnode`.
+- `Scripts/install-node.ps1` rewritten as a Scoop bootstrapper: ensure
+  Scoop → `scoop update` (refresh self + buckets, required — the first
+  test failed on a stale bucket manifest cached before the fix) → bucket
+  add → install/update → merge coord_url/join_token into persisted
+  config.json → print run command. ASCII-only (PS 5.1 mangles UTF-8
+  em-dashes). Demo defaults baked: CoordUrl = tunnel wss:// URL,
+  JoinToken = 88888888, prompted when empty.
+- Verified end-to-end on this machine: bucket add, version resolve
+  (2026.11.28.091820), 209MB download, hash OK, `dainnode` installed,
+  config merged with baked values, persist layer active, re-run is a
+  clean no-op update path. Node was NOT launched (per owner instruction).
+- Demo keys live: coordinator env DAIN_API_KEY=88888888,
+  DAIN_ADMIN_API_KEY=Sathyajith1!, join 88888888; /msg key field prefilled
+  with 88888888 (stored value wins); /admin unchanged (typed key,
+  persisted per browser); meta.json + gh secret DAIN_API_KEY updated,
+  Pages redeployed and verified serving the new meta; coordinator
+  restarted, /healthz + /v1/models green with the new key, old key 401s.
+  README donate flow points at the one-liner + releases/latest.
+- Auto-update loop closed: every node-code push rebuilds + replaces
+  `latest`, then the release job re-syncs the bucket manifest (version +
+  hash from the just-published asset). Donor `scoop install`/`scoop
+  update dainnode` always lands the newest build with zero manual steps.
+  Remaining manual piece: a fine-grained PAT (contents: read+write on
+  scoop-bucket) stored as BUCKET_PAT, else the sync step warns + skips.
+- Gates: PS parser validation clean on all three edited scripts;
+  yamllint clean; installer executed green twice (install + idempotent
+  re-run). No app (node/inference) runs per owner instruction. CI on the
+  release-retarget push stayed green.
