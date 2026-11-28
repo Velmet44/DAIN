@@ -2269,3 +2269,17 @@ immune to every newline/encoding mangler in the chain.
   `latest` publish exactly). The loop is fully autonomous: push →
   CI → release → bucket sync → `scoop update` picks it up.
 - Gates: yamllint clean; release green on the proving run.
+## 2026-11-28 - First-run crash fix (donor blocker): atomic writes survive Windows AV locks
+
+Owner's own machine reproduced it on first `dainnode` start:
+`PermissionError: [WinError 5]` in `identity.save` — the tmp+replace
+write raced a transient filesystem lock (AV/indexer on a brand-new file
+is the usual suspect) and the unhandled exception killed the agent
+before it ever registered. Root fix, not a retry-around: `save()` now
+retries the atomic replace 5x, falls back to a direct write, and as a
+last resort logs a warning and keeps running (an unsaved identity just
+means a fresh id next restart — never a dead donor). Same hardening for
+`config.write_config`. Verified: simulated locked-file save succeeds
+after transient locks with a clean round-trip load; full Node suite
+106 passed; ruff clean. Delivery: committed, push explicitly deferred
+per owner instruction (release rebuilds on push).

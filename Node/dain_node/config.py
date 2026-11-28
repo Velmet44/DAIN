@@ -74,13 +74,37 @@ def load_config(config_path: Path) -> dict:
 
 
 def write_config(config_path: Path, data: dict) -> None:
-    """Atomically persist *data* (tmp + replace) so a crash never truncates it."""
+    """Atomically persist *data* (tmp + replace) so a crash never truncates it.
+
+    Same Windows hardening as identity.save: retry the atomic replace
+    (AV/indexer can briefly lock a brand-new tmp file), then fall back to
+    a direct write rather than crashing the caller.
+    """
+    import time
+
     config_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2) + "\n"
     tmp = f"{config_path}.tmp-{secrets.token_hex(4)}"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
-        fh.write("\n")
-    os.replace(tmp, config_path)
+    for _ in range(5):
+        try:
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+            os.replace(tmp, config_path)
+            return
+        except OSError:
+            time.sleep(0.5)
+    try:
+        with open(config_path, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+    except OSError as exc:
+        # Non-fatal like identity.save: the node keeps running with the
+        # in-memory settings; the failure is visible in the log.
+        log.warning("config_save_failed path=%s error=%s", config_path, exc)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 class ConfigWatcher:

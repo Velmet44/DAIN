@@ -12,6 +12,7 @@ import logging
 import os
 import secrets
 import socket
+import time
 from dataclasses import dataclass
 
 log = logging.getLogger("dain.node.identity")
@@ -50,10 +51,33 @@ class IdentityState:
         return state
 
     def save(self, path: str) -> None:
-        """Atomic write (tmp + replace) so a crash never truncates the identity."""
+        """Atomic write (tmp + replace) so a crash never truncates the identity.
+
+        On Windows a fresh AV/indexer scan can briefly lock the brand-new tmp
+        file and `os.replace` then fails with access-denied — retry a few
+        times, then fall back to a direct (non-atomic) write and finally to
+        logging, so a transient filesystem hiccup can never kill first-ever
+        startup (S25 donor flow runs on stock home PCs).
+        """
         directory = os.path.dirname(os.path.abspath(path))
         os.makedirs(directory, exist_ok=True)
+        payload = json.dumps({"node_id": self.node_id, "node_token": self.node_token})
         tmp = f"{path}.tmp-{secrets.token_hex(4)}"
-        with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"node_id": self.node_id, "node_token": self.node_token}, fh)
-        os.replace(tmp, path)
+        for _ in range(5):
+            try:
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                os.replace(tmp, path)
+                return
+            except OSError:
+                time.sleep(0.5)
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+        except OSError as exc:
+            log.warning("identity_save_failed path=%s err=%s (continuing unsaved)", path, exc)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
