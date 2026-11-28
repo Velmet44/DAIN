@@ -1828,3 +1828,54 @@ fabricating GPU numbers:
   Client untouched.
 - Delivery: committed `409cb10` on main; **push pending — network to
   github.com:443 unreachable from this host**, retry `git push` when online.
+## 2026-11-28 - Push landed (auth fix, not network) + staleness audit; report-only
+
+- Pushed the two commits stranded since September (b693fe4 S10 close +
+  2cc302c push.bat): main is in sync with origin/main; CI on the push is
+  green (all five jobs, 2026-11-28).
+- Correction to the 2026-09-23 entry: the push blocker was never network.
+  The machine's active GitHub account was Stellar5055 (no write access to
+  Velmet44/DAIN) and Windows Credential Manager served its token, so
+  `git push` returned 403. Fixed by `gh auth switch` to Velmet44 plus a
+  repo-local credential override in `.git/config` (helper reset + gh
+  helper — local-only, nothing tracked, no secrets stored).
+- Retroactive notes: 2cc302c (push.bat wrapper) shipped without a log entry
+  at the time. The 2026-09-23 hash `409cb10` was amended before landing;
+  the commit on main is `b693fe4` (same content — `409cb10` survives only
+  as a dangling local object).
+- Staleness audit (Nov 2026; analysis only — the owner chose report-only,
+  no fixes this session):
+  - **Broken:** the repo has zero GitHub releases; README's DainNode
+    download link is dead. The single Release DainNode run (34872410250,
+    2026-09-14) failed because `publish-release.ps1` creates an annotated
+    tag and the runner has no git user.email → "Failed to create tag
+    v1.0.0". Tags v1.0.0–v1.1.0 exist only locally (never pushed) and
+    Node/dain_node/__init__.py still says 1.0.0.
+  - **Broken:** the public funnel coordinator
+    (daincoordinator.tailcae708.ts.net) is unreachable — home host
+    presumably off. The Pages app itself is live and current (meta.json
+    published), so the web app's chat depends on that host coming back.
+  - **Outdated:** README "Node.js 18+" (EOL 2025-04); CI pins node 20
+    (EOL 2026-04; the runner already logs Node-20 deprecation warnings for
+    checkout@v4 / setup-uv@v5). Actions majors behind: checkout v4→v7,
+    setup-node v4→v7, setup-uv v5→v10, configure-pages v5→v6,
+    upload-pages-artifact v3→v5, deploy-pages v4→v5. release-node.yml paths
+    still list nonexistent Scripts/build_exe.ps1.
+  - **Aged pins:** transformers==4.46.3 (current 5.24.1; a major behind,
+    drags tokenizers 0.20.3; upgrading needs parity re-verification),
+    torchao 0.10 (0.18 current; deliberately held per pyproject note),
+    Client vite ^5 / typescript ^5.6 / react ^18 / marked ^12 (current
+    majors 8 / 7.0 / 19 / 18), Python 3.12 (supported to 2028-10, two
+    minors behind current).
+  - **Routine drift (~2 months):** fastapi 0.141.1 (0.165), pydantic 2.13.5
+    (2.14.4), uvicorn 0.52.4 (0.54), websockets 17.1 (17.4), httpx 0.28.1
+    (0.29), torch 2.14 (2.15).
+  - **Healthy:** Pages deploy pipeline works end-to-end (the 2026-09-13
+    "vars unset" note was superseded — deploys succeeded 2026-09-13/14 and
+    the live bundle is current); CI green on today's head; gguf/psutil/
+    safetensors at latest.
+  - **Doc debt:** pilot-report.md's four spec amendments (§9 floor term,
+    S10 --out path, pipelined-ceiling assumption, §17 H5 power probe) still
+    unapplied to spec.md; spec §21 says "Python 3.11+" vs the pinned 3.12.
+- Gates: docs-only change; no pytest/ruff/build gates apply.
+- Delivery: this entry; no other files changed.
