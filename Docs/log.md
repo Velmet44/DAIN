@@ -1921,3 +1921,31 @@ Follow-ups noted:
 Gates: workflow change only; the release job itself ran the Node pytest +
 ruff gate green on windows-latest, and repo CI is green on 5c2ab94. No
 Python source changed.
+## 2026-11-28 - Rolling release: every-push rebuild, single v1.0.0
+
+- Cleaned the stale local-only tags (v1.0.0-v1.1.0, old commits from failed
+  manual publishes, never pushed): deleted locally, then fetched the remote
+  v1.0.0. Exactly one tag remains, pointing at current node code — the
+  owner asked for exactly this ("just v1").
+- release-node.yml now triggers on **every push to main** (paths filter
+  removed) and collapses push bursts via concurrency
+  `cancel-in-progress: true`: consecutive commits cancel the in-flight
+  build and publish only the newest one instead of stacking serial
+  rebuilds.
+- Verified the replace path end-to-end for the first time (run
+  46095766705, 3m12s, green on 9f91597): existing v1.0.0 detected by the
+  version step → publish-release.ps1 -Force → old release deleted, tag
+  re-created at the new head, release republished at 02:01:59Z with a
+  freshly built DainNode-v1.0.0.zip (187.8 MB). The download URL
+  (releases/tag/v1.0.0) stays stable; only the files roll forward. The
+  version stays 1.0.0 (Node/dain_node/__init__.py) unless deliberately
+  bumped.
+- Known cost, accepted by the owner: every push — including docs-only —
+  now costs a ~3-minute windows-latest rebuild, in exchange for the release
+  always tracking HEAD with zero trigger bookkeeping. (The previous
+  paths-filtered design only rebuilt on node-relevant changes; reverted
+  per the owner's preference.)
+- Gates: workflow change only; the release job re-ran the Node pytest +
+  ruff gate green on windows-latest, and repo CI is green on 9f91597.
+- Delivery: commit 9f91597 pushed; this entry follows — and, by the new
+  design, its own push re-triggers the same rolling rebuild.
