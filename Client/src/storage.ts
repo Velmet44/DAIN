@@ -82,6 +82,7 @@ export function loadSettings(
   const stored = readJson<Partial<ClientSettings>>(SETTINGS_KEY);
   if (stored) {
     mergeStored(settings, stored, url, apiKey);
+    settings.maxTokens = Math.max(1, Math.min(128, Math.floor(Number(settings.maxTokens) || 24)));
     return settings;
   }
   // v1 -> v2: keep the connection identity, but let the new demo defaults
@@ -124,6 +125,7 @@ export function loadSettings(
       /* legacy value unreadable — ignore */
     }
   }
+  settings.maxTokens = Math.max(1, Math.min(128, Math.floor(Number(settings.maxTokens) || 24)));
   return settings;
 }
 

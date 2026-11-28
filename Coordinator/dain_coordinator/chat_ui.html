@@ -145,12 +145,14 @@ async function send() {
   log(bot);
   let full = "";
 
+  const isQwen = /qwen/i.test(model);
+  const prompt = isQwen
+    ? `<|im_start|>user\n${text} /no_think\n<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n`
+    : `User: ${text}\n\nAssistant:`;
   const payload = {
     model_id: model,
-    // Wrap a bare question so the base model sees the same transcript shape
-    // the web client sends; a raw prompt is continued as free text.
-    prompt: `User: ${text}\n\nAssistant:`,
-    max_tokens: Math.max(1, Math.min(512, parseInt($("maxTokens").value, 10) || 24)),
+    prompt,
+    max_tokens: Math.max(1, Math.min(128, parseInt($("maxTokens").value, 10) || 24)),
     temperature: Math.max(0, Math.min(2, parseFloat($("temp").value) || 0.7)),
     stream: true,
   };

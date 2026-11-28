@@ -1557,16 +1557,33 @@ async def completions(payload: CompletionRequest, request: Request):
         finally:
             if record is not None:
                 if record.state not in (JobState.COMPLETED, JobState.FAILED):
-                    # Client went away mid-stream: reach a terminal state so the
-                    # ledger fires exactly once and the watchdog stops restarting
-                    # a job nobody is reading.
-                    jobs.fail_job(record.job_id, "client disconnected")
-                # Release every BUSY node this job holds, including watchdog
-                # reassignment replacements (tracked on the record).
-                for node_id in set(record.busy_nodes) | set(busy_nodes):
-                    service.release_node(node_id)
-                # The generator is done: detach so `_evict` can retire the job.
-                jobs.detach(record.job_id)
+                    # Client went away mid-stream: keep the job running so a slow
+                    # node (CPU / large model) can finish. Detach the SSE queue to
+                    # prevent overflow-kill; a background guard enforces the job
+                    # timeout and releases busy nodes on terminal.
+                    jobs.detach(record.job_id)
+                    all_busy = set(record.busy_nodes) | set(busy_nodes)
+
+                    async def _detached_guard() -> None:
+                        try:
+                            remaining = deadline - asyncio.get_running_loop().time()
+                            while remaining > 0:
+                                if record.state in (JobState.COMPLETED, JobState.FAILED):
+                                    break
+                                await asyncio.sleep(min(1.0, remaining))
+                                remaining = deadline - asyncio.get_running_loop().time()
+                            if record.state not in (JobState.COMPLETED, JobState.FAILED):
+                                jobs.fail_job(record.job_id, "job timeout")
+                        finally:
+                            for node_id in set(record.busy_nodes) | all_busy:
+                                service.release_node(node_id)
+                            jobs.detach(record.job_id)
+
+                    asyncio.create_task(_detached_guard())
+                else:
+                    for node_id in set(record.busy_nodes) | set(busy_nodes):
+                        service.release_node(node_id)
+                    jobs.detach(record.job_id)
 
     if payload.stream:
         return StreamingResponse(
@@ -1621,10 +1638,29 @@ async def completions(payload: CompletionRequest, request: Request):
                 raise HTTPException(status_code=502, detail=frame["detail"])
     finally:
         if record.state not in (JobState.COMPLETED, JobState.FAILED):
-            jobs.fail_job(record.job_id, "client disconnected")
-        for node_id in set(record.busy_nodes) | set(busy_nodes):
-            service.release_node(node_id)
-        jobs.detach(record.job_id)
+            jobs.detach(record.job_id)
+            all_busy = set(record.busy_nodes) | set(busy_nodes)
+
+            async def _detached_guard() -> None:
+                try:
+                    remaining = deadline - asyncio.get_running_loop().time()
+                    while remaining > 0:
+                        if record.state in (JobState.COMPLETED, JobState.FAILED):
+                            break
+                        await asyncio.sleep(min(1.0, remaining))
+                        remaining = deadline - asyncio.get_running_loop().time()
+                    if record.state not in (JobState.COMPLETED, JobState.FAILED):
+                        jobs.fail_job(record.job_id, "job timeout")
+                finally:
+                    for node_id in set(record.busy_nodes) | all_busy:
+                        service.release_node(node_id)
+                    jobs.detach(record.job_id)
+
+            asyncio.create_task(_detached_guard())
+        else:
+            for node_id in set(record.busy_nodes) | set(busy_nodes):
+                service.release_node(node_id)
+            jobs.detach(record.job_id)
     return {
         "job_id": record.job_id,
         "text": "".join(text_parts),

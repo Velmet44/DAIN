@@ -44,3 +44,6 @@ def configure_logging(json_mode: bool = False, level: int = logging.INFO) -> Non
         handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s [%(name)s] %(message)s"))
     logger.addHandler(handler)
     logger.setLevel(level)
+    # Avoid double-emission when root logger also has handlers (e.g. basicConfig
+    # from third-party libs, or uvicorn in coordinator).
+    logger.propagate = False

@@ -191,7 +191,7 @@ def compute_assignments(
             allow_overcommit=settings.allow_memory_overcommit,
         )
         if plan is None:
-            log.warning("assignment_unhostable model=%s (no feasible placement)", model_id)
+            log.debug("assignment_unhostable model=%s (no feasible placement)", model_id)
             continue
         for stage in plan.stages:
             by_node.setdefault(stage.node_id, []).append(

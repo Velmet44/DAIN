@@ -10,10 +10,24 @@ Supports two construction paths:
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_JOIN_TOKEN = "Jj3L7ewD"
+
+
+def _default_state_path() -> str:
+    """Writable per-user location for node identity/state.
+
+    Scoop/packaged installs live in a versioned, often non-writable app dir;
+    persisting state there causes PermissionError and identity churn on restart.
+    """
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return str(Path(base) / "dainnode" / "node_state.json")
+    base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return str(Path(base) / "dainnode" / "node_state.json")
 
 
 @dataclass(frozen=True)
@@ -28,7 +42,7 @@ class NodeSettings:
     join_token: str = DEFAULT_JOIN_TOKEN
     node_id: str | None = None
     heartbeat_interval_s: float = 5.0
-    state_path: str = "node_state.json"
+    state_path: str = field(default_factory=_default_state_path)
     model_id: str | None = None
     model_cache_dir: str = "shard_cache"
     job_timeout_s: float = 120.0
@@ -80,7 +94,7 @@ class NodeSettings:
             join_token=env.get("DAIN_JOIN_TOKEN", DEFAULT_JOIN_TOKEN),
             node_id=env.get("DAIN_NODE_ID"),
             heartbeat_interval_s=float(env.get("DAIN_HEARTBEAT_S", "5.0")),
-            state_path=env.get("DAIN_NODE_STATE_PATH", "node_state.json"),
+            state_path=env.get("DAIN_NODE_STATE_PATH") or _default_state_path(),
             model_id=env.get("DAIN_MODEL"),
             model_cache_dir=env.get("DAIN_MODEL_CACHE", "shard_cache"),
             job_timeout_s=float(env.get("DAIN_JOB_TIMEOUT_S", "120")),
@@ -112,13 +126,23 @@ class NodeSettings:
             p = Path(val)
             return str(p if p.is_absolute() else base_dir / p)
 
+        explicit_state = config.get("state_path")
+        if explicit_state:
+            state_path = _resolve(str(explicit_state), str(base_dir / "node_state.json"))
+        else:
+            legacy = base_dir / "node_state.json"
+            default_state = _default_state_path()
+            # Backward compat: keep using an existing legacy state file.
+            legacy_usable = legacy.exists() and not Path(default_state).exists()
+            state_path = str(legacy) if legacy_usable else default_state
+
         return cls(
             coord_url=config.get("coord_url") or "ws://localhost:8000",
             meta_url=config.get("meta_url") or None,
             join_token=config.get("join_token", DEFAULT_JOIN_TOKEN),
             node_id=config.get("node_id") or None,
             heartbeat_interval_s=float(config.get("heartbeat_s", 5.0)),
-            state_path=_resolve(config.get("state_path"), str(base_dir / "node_state.json")),
+            state_path=state_path,
             model_id=config.get("model") or None,
             model_cache_dir=_resolve(config.get("cache_dir"), str(base_dir / "shard_cache")),
             job_timeout_s=float(config.get("job_timeout_s", 120.0)),

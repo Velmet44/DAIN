@@ -90,7 +90,7 @@ class Provisioner:
 
     async def _ensure(self, model_id: str, assignment: ModelAssignment) -> None:
         try:
-            manifest = await self._store.fetch_manifest(model_id, refresh=True)
+            manifest = await self._store.fetch_manifest(model_id, refresh=False)
             if assignment.mode == "replica":
                 layer_start, layer_end = 0, manifest.layers - 1
             else:

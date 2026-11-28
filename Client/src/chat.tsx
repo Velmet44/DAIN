@@ -28,23 +28,45 @@ const EXAMPLES = [
  * (and re-marked-down) on every token. */
 const STREAM_FLUSH_MS = 60;
 
+function isQwenModel(modelId: string): boolean {
+  return /qwen/i.test(modelId);
+}
+
 /**
- * Compose the raw-completion prompt the coordinator expects: optional system
- * preamble + a User/Assistant transcript. With history off, only the latest
- * user message is included.
- *
- * The default system prompt is empty (see DEFAULT_SYSTEM_PROMPT in storage.ts),
- * so the model receives a plain User/Assistant transcript and continues the
- * conversation as natural text. Users can still add a custom system prompt in
- * Settings if desired.
+ * Compose the prompt for the selected model. Qwen3 models get proper ChatML
+ * (<|im_start|>/<|im_end|>) with a /no_think hint and an empty-think prefill so
+ * the model answers directly. Other models get a plain User/Assistant transcript.
  */
 export function buildPrompt(
   messages: ChatMessage[],
   systemPrompt: string,
   sendHistory: boolean,
+  modelId = "",
 ): string {
   const usable = messages.filter((m) => m.content && !m.stats?.error);
   const turns = sendHistory ? usable : usable.slice(-1);
+
+  if (isQwenModel(modelId)) {
+    const lines: string[] = [];
+    if (systemPrompt.trim()) {
+      lines.push("<|im_start|>system");
+      lines.push(systemPrompt.trim());
+      lines.push("<|im_end|>");
+    }
+    turns.forEach((m, i) => {
+      const role = m.role === "user" ? "user" : "assistant";
+      const isLastUser = i === turns.length - 1 && m.role === "user";
+      const content = isLastUser ? `${m.content} /no_think` : m.content;
+      lines.push(`<|im_start|>${role}`);
+      lines.push(content);
+      lines.push("<|im_end|>");
+    });
+    lines.push("<|im_start|>assistant");
+    // Skip Qwen3 thinking block so the first emitted token is the answer.
+    lines.push("<think>\n\n</think>\n\n");
+    return lines.join("\n");
+  }
+
   const lines: string[] = [];
   if (systemPrompt.trim()) lines.push(systemPrompt.trim());
   for (const m of turns) {
@@ -142,6 +164,7 @@ export function ChatView({ conv, settings, onModelPicked, onPatch, onConnected }
       [...conv.messages, userMsg],
       settings.systemPrompt,
       settings.sendHistory,
+      modelId,
     );
 
     const controller = new AbortController();

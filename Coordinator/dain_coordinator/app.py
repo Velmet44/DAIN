@@ -181,7 +181,14 @@ def create_app(
             "degraded" if to_state == NodeState.DEGRADED else "recovered"
         )
         service.on_node_lost = faults.handle_node_lost
-        jobs.on_terminal = ledger.emit_job_terminal
+        def _on_terminal(record) -> None:
+            ledger.emit_job_terminal(record)
+            # Safety net: release BUSY stage nodes even when the SSE client
+            # disconnected and the API finally handler detached.
+            for node_id in list(getattr(record, "busy_nodes", ())):
+                service.release_node(node_id)
+
+        jobs.on_terminal = _on_terminal
         ledger.on_verification_flag = lambda node_id, note: service.apply_verification_penalty(
             node_id, note
         )
