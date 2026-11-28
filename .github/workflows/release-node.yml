@@ -85,10 +85,10 @@ jobs:
 
       - name: Sync scoop bucket (auto-update donor installs)
         env:
-          # Fine-grained PAT (Contents: read+write on Velmet44/scoop-bucket).
-          # Absent on first runs: the bucket sync is skipped, never failing
-          # the release itself.
-          BUCKET_PAT: ${{ secrets.BUCKET_PAT }}
+          # Deploy SSH key (write access, scoop-bucket repo only). No PAT, no
+          # web UI: created with `gh api repos/.../keys`. Missing secret =
+          # skip with a warning, never fail the release.
+          BUCKET_SSH_KEY: ${{ secrets.BUCKET_SSH_KEY }}
         run: |
           $zipPath = Join-Path $PWD "Builds\${{ steps.version.outputs.zipname }}"
           $rel = Invoke-RestMethod "https://api.github.com/repos/Velmet44/DAIN/releases/tags/latest"
@@ -104,13 +104,17 @@ jobs:
             Write-Host "Bucket repo does not exist yet - skipping (create it, then re-run)"
             exit 0
           }
-          if (-not $env:BUCKET_PAT) {
-            Write-Host "::warning::BUCKET_PAT secret not set - bucket manifest is now stale; donor installs will fail hash check until synced"
+          if (-not $env:BUCKET_SSH_KEY) {
+            Write-Host "::warning::BUCKET_SSH_KEY secret not set - bucket manifest is now stale; donor installs will fail hash check until synced"
             exit 0
           }
+          $keyFile = Join-Path ([System.IO.Path]::GetTempPath()) "bucket_key"
+          [System.IO.File]::WriteAllText($keyFile, $env:BUCKET_SSH_KEY)
+          icacls $keyFile /inheritance:r /grant:r "$($env:USERNAME):(R)" | Out-Null
+          $env:GIT_SSH_COMMAND = "ssh -i `"$keyFile`" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
           $tmp = Join-Path ([System.IO.Path]::GetTempPath()) "bucket"
           if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
-          git clone "https://x-access-token:$env:BUCKET_PAT@github.com/Velmet44/scoop-bucket.git" $tmp
+          git clone git@github.com:Velmet44/scoop-bucket.git $tmp
           $manifest = Join-Path $tmp "bucket\dainnode.json"
           $json = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
           $json.version = $ver
@@ -125,5 +129,8 @@ jobs:
           git config user.email "Velmet44@users.noreply.github.com"
           git add "bucket/dainnode.json"
           git commit -m "dainnode: $ver (auto-sync from DAIN release)" | Out-Null
+          if ($LASTEXITCODE -ne 0) { Write-Host "Nothing to commit (manifest already current)"; exit 0 }
           git push origin main
+          if ($LASTEXITCODE -ne 0) { Write-Host "::warning::bucket push failed - manifest stale until next publish"; }
           Pop-Location
+          Remove-Item $keyFile -Force
