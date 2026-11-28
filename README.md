@@ -14,7 +14,8 @@ compute to run the model together.
   [DAIN Web App](https://velmet44.github.io/DAIN/), no install and no signup.
   Enter a coordinator's address in the chat tab and start typing.
 - **Donate your machine as a node** — download the latest
-  [DainNode](https://github.com/Velmet44/DAIN/releases/tag/v1.0.0), run it, and
+  [DainNode](https://github.com/Velmet44/DAIN/releases/tag/v1.0.0), enter the join
+  token from your coordinator's operator into `config.json`, run it, and
   your idle PC helps serve the model alongside everyone else's. That's the
   whole idea: every machine makes the network smarter.
 - **Run an entire cluster on one PC** — gone in one script:
@@ -36,7 +37,7 @@ DAIN is a small pre-1.0 project. The best ways to help:
 
 ## Quick start (same PC, web interface)
 
-Requires [uv](https://docs.astral.sh/uv/) and [Node.js 18+](https://nodejs.org).
+Requires [uv](https://docs.astral.sh/uv/) and [Node.js 22+](https://nodejs.org).
 
 ### Option A: One script
 

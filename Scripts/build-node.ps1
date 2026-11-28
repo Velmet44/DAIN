@@ -57,7 +57,9 @@ Copy-Item -LiteralPath $distSrc -Destination (Join-Path $distDir "DainNode.exe")
 # a UDP broadcast; the node fills in ws://<coordinator-ip>:<port> itself).
 $configObj = [ordered]@{
     coord_url    = ""
-    join_token   = "Jj3L7ewD"
+    # Empty join_token: donors paste the token from their coordinator's
+    # operator — never bake a live token into the shipped default.
+    join_token   = ""
     node_id      = ""
     heartbeat_s  = 5
     model        = ""

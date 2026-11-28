@@ -9,6 +9,11 @@ v0.2 changes: locked the reference technology stack (§21) and reference models 
 added the latency envelope and feasibility analysis to §9 (first-order estimates from a
 hardware model); clarified the NAT-friendly connection model (§10).
 
+v0.3 changes (2026-11-28, folded in from Docs/pilot-report.md): §9 latency envelope
+gains a fixed-overhead floor term with a GPU/≥1B scope note; §9 pipelined ceilings
+clarified to assume replica-shared/batched execution; §17 H5 records the power-telemetry
+dependency; §21 corrected to the pinned Python 3.12.
+
 ---
 
 ## 1. Project Overview
@@ -282,7 +287,10 @@ time ►  Node A: |r1| |r2| |r3| |r4| ...
 
 **Latency envelope (first-order estimates; hardware model, to be confirmed by the pilot):**
 
-- Single-stream decode latency ≈ `Σ stage_compute + (hops × RTT)`. At 10 ms RTT per hop,
+- Single-stream decode latency ≈ `overhead_floor + Σ stage_compute + (hops × RTT)`.
+  The fixed-overhead floor (Python dispatch, WS relay, stage orchestration) dominates
+  below ~1B params — the S10 CPU pilot measured 5× under-prediction on the 0.02B dev
+  model, so this envelope applies to GPU-served ≥1B models. At 10 ms RTT per hop,
   Qwen2.5-7B fp16 (0.54 GB/layer) on 8× RTX-3060-class nodes costs ≈ 112 ms/token (~9 tok/s);
   a single RTX 4090 would serve the same model at ~66 tok/s — *but a 12 GB card cannot host
   7B fp16 at all (15.2 GB weights)*, and a Qwen3-32B-class model (65.6 GB fp16) fits on **no**
@@ -290,7 +298,9 @@ time ►  Node A: |r1| |r2| |r3| |r4| ...
   **enabler** for pools of 8–12 GB consumer cards to serve ≥7B models.
 - Pipelined aggregate throughput ≈ `batch / max(stage_compute)` — hop RTT overlaps across
   in-flight requests; batch-8 ceilings are ~1.7k tok/s (8×3060-class, 7B) and ~900 tok/s
-  (8×3090-class, 32B-class model).
+  (8×3090-class, 32B-class model). These ceilings assume replica-shared/batched execution
+  (S22 sessions): plain pipeline mode holds stage nodes BUSY and serializes concurrent
+  jobs — observed as correct clean 429/503 admission control, not failures.
 - Decode network cost is negligible (~0.14 MB/s per hop at 20 tok/s); **prefill** dominates:
   a 4k-token prompt moves ~30 MB per hop (bf16) ≈ 2.3 s at 100 Mbps (open question §20.11).
 
@@ -473,7 +483,9 @@ Hypotheses to test experimentally:
   vs datacenter PUE baseline).
 - H5: electricity per useful token (measured: `kWh / 1k tokens` on DAIN nodes via power
   telemetry or per-GPU power models, vs published baselines for equivalent centralized
-  serving; must include networking and coordinator overhead).
+  serving; must include networking and coordinator overhead). Requires a node-side
+  power probe (NVML or a psutil-based estimator) — without one the ledger's
+  `energy_kwh_est` stays null (confirmed by the S10 CPU pilot); the probe is future work.
 
 Method: instrument the ledger (§15) with energy estimates; run controlled A/B measurement
 campaigns; report with uncertainty. The spec makes **no claim** of environmental benefit
@@ -545,9 +557,9 @@ Locked for the first implementation; changing a choice requires a written ration
 |---|---|---|
 | Client | React 18 + TypeScript + Vite, static SPA | SSE-streaming chat UI + node dashboard; static build deploys anywhere free; strong tooling |
 | Client hosting | GitHub Pages (static) | Free tier, trivial CI deploys, SSE passthrough works; Render is the fallback |
-| Coordinator | Python 3.11+, FastAPI + Uvicorn, pydantic v2, `websockets` | Orchestration is I/O-bound (no primary compute); async-native SSE/WS; fastest iteration |
+| Coordinator | Python 3.12, FastAPI + Uvicorn, pydantic v2, `websockets` | Orchestration is I/O-bound (no primary compute); async-native SSE/WS; fastest iteration |
 | Coordinator state | SQLite (WAL) → Postgres post-MVP | Zero-ops on a VPS; schema kept portable for the HA path (§5) |
-| Node agent | Python 3.11+, asyncio, PyTorch + transformers, psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
+| Node agent | Python 3.12, asyncio, PyTorch + transformers, psutil | GPU math runs in CUDA — Python only orchestrates and serializes; one language shares protocol code with the coordinator |
 | Shared code | `dain-common` package: pydantic message schemas (§10), FLOP tables, scoring config | Single source of truth imported by coordinator, node, sim, and tests |
 | Dev simulation | Multi-process local cluster: coordinator + N node agents, TinyLlama-1.1B on CPU, deterministic FakeExecutor for CI | Full pipeline testable without any GPU |
 | Tooling | uv — one venv + lockfile **per project** (Common/Coordinator/Node/Sim; `dain-common` consumed via editable path dependency), ruff, pytest, mypy (non-gating) | Fast, deterministic, agent-friendly loop; every component standalone-syncable and deployable |

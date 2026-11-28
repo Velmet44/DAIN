@@ -1949,3 +1949,47 @@ Python source changed.
   ruff gate green on windows-latest, and repo CI is green on 9f91597.
 - Delivery: commit 9f91597 pushed; this entry follows — and, by the new
   design, its own push re-triggers the same rolling rebuild.
+## 2026-11-28 - Audit fixes batch 1 (Node 24, action majors, lock refresh, spec v0.3, token-free zip)
+
+All seven items from the staleness audit's fix list (#9-#12, #17-#19),
+each verified before commit. **Push intentionally deferred per owner
+instruction** (coordinator VM migration pending) — commits are local-only
+until then.
+
+- #9 Node.js claim: README now requires Node 22+; Client engines >=22.
+  Verified: full `npm ci && npm run build` green on this machine's Node
+  v24.19 (the same major the CI pin now uses).
+- #10 CI node pin: ci.yml + deploy.yml node-version 20 → 24 (Node 20 hit
+  EOL 2026-04).
+- #11 Action majors: checkout@v7 (inputs fetch-depth/fetch-tags/persist-
+  credentials re-verified against v7.0.1's action.yml), setup-node@v7,
+  setup-uv@v10 (enable-cache confirmed in the v10 docs), configure-
+  pages@v6, upload-pages-artifact@v5, deploy-pages@v5. Also fixed:
+  release-node.yml had no trailing newline (pre-existing on main;
+  yamllint error). Verified: yamllint clean on all three workflows.
+- #12 Lock refresh (`uv lock --upgrade`, all four projects): torch
+  2.14.0+cpu → 2.15.0+cpu, uvicorn 0.52.4 → 0.54.0, websockets 17.1 →
+  17.4, starlette 1.6.0 → 1.10.0, urllib3 2.8, pytest 9.2.0, ruff 0.17.6.
+  Verified: Common 66 passed, Coordinator 164 passed, Node 97 passed,
+  Sim 27 passed (full 8-minute cross-component suite); ruff clean ×4.
+  transformers==4.46.3 and torchao 0.10.x held by their deliberate pins.
+- #17 Spec v0.3: folded the pilot-report amendments into spec.md — §9
+  latency envelope gains the overhead_floor term + GPU/≥1B scope note,
+  §9 pipelined ceilings clarify replica-shared/batched execution, §17 H5
+  records the node-power-probe dependency; header gained a v0.3
+  changelog line. (The stages.md S10 --out path was already correct.)
+- #18 spec §21 stack table corrected to Python 3.12 (two rows).
+- #19 No token in the shipped artifact: build-node.ps1 and the (unused)
+  Node config.py DEFAULT_CONFIG now default join_token to "" — donors
+  paste the token from their coordinator's operator (README donate flow
+  updated to match). The coordinator/node dev-side DEFAULT_JOIN_TOKEN
+  stays (zero-config same-PC flow, asserted by tests). Verified: full
+  local build-node.ps1 run — PyInstaller onefile on the refreshed lock
+  (torch 2.15 bundled), DainNode-v1.0.0.zip built (193 MB), and the
+  zip's config.json inspected: join_token is empty.
+
+Gates: Common/Coordinator/Node/Sim pytest + ruff green (counts above);
+Client tsc+vite build green on Node 24; yamllint clean; the local exe
+build completed. Docs-only portions (spec/README) reviewed via diff.
+Delivery: single commit for this batch; push deferred per owner
+instruction (recorded above).

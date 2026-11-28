@@ -26,7 +26,9 @@ log = logging.getLogger("dain.node.config")
 # first run, and only then connects.  Set it explicitly for WAN/remote use.
 DEFAULT_CONFIG: dict = {
     "coord_url": "",
-    "join_token": "Jj3L7ewD",
+    # Empty join_token: donors paste the token their coordinator operator
+    # gives them (never bake a live token into tracked files or the zip).
+    "join_token": "",
     "node_id": "",
     "heartbeat_s": 5,
     "model": "",
