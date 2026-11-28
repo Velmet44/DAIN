@@ -2228,3 +2228,16 @@ one floating `latest` release. Push is lifted (deploying the demo stack).
   yamllint clean; installer executed green twice (install + idempotent
   re-run). No app (node/inference) runs per owner instruction. CI on the
   release-retarget push stayed green.
+## 2026-11-28 - close-out: bucket auto-update proven, v1.0.0 retired
+
+- `scoop update dainnode` pulled 2026.11.28.091820 → 2026.11.28.094342
+  (checkver date-version detected it, hash verified, old build
+  uninstalled, new linked) with `config.json` + `shard_cache` +
+  `node_state.json` persisted — token, 810MB shards and identity survive
+  updates. The full rolling-release loop is proven end to end.
+- Old `v1.0.0` release + tag deleted (local + remote); `latest` is the
+  only release and tag.
+- Still manual (owner action): fine-grained PAT (contents read+write on
+  Velmet44/scoop-bucket) stored as the `BUCKET_PAT` repo secret — until
+  then every push orphans the bucket manifest and it needs a manual
+  re-sync (download asset, hash, bump version, push bucket).
