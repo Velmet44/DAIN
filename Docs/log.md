@@ -1879,3 +1879,45 @@ fabricating GPU numbers:
     unapplied to spec.md; spec §21 says "Python 3.11+" vs the pinned 3.12.
 - Gates: docs-only change; no pytest/ruff/build gates apply.
 - Delivery: this entry; no other files changed.
+## 2026-11-28 - Auto node release live: first DainNode release published
+
+The Release DainNode workflow had never produced a release (its only run,
+2026-09-14, failed at tag creation). Fixed three defects in
+.github/workflows/release-node.yml so the designed replace-latest loop works:
+
+- Git identity in the Build + publish step: publish-release.ps1 creates an
+  annotated tag and runner images have no user.email — the root cause of
+  the 2026-09-14 "Failed to create tag v1.0.0". The step now sets
+  user.name "DAIN Release CI" / Velmet44@users.noreply.github.com
+  (repo-local, before invoking the script).
+- fetch-tags: true on the checkout: without it the replace detection is
+  blind to remote tags — the first release would have published, but every
+  later run would miss the existing tag and die on a non-fast-forward tag
+  push, breaking the auto-update loop on its second iteration.
+- Dropped the dead Scripts/build_exe.ps1 path entry: the real builder is
+  Node/tools/build_exe.ps1, already covered by the Node/** filter.
+
+The fix push (5c2ab94) triggered the workflow: first successful run
+(46095310711, 3m20s) — Node suite + ruff green on windows-latest, PyInstaller
+onefile built, tag v1.0.0 created at 5c2ab94 and pushed, release published at
+2026-11-28T01:56Z with asset DainNode-v1.0.0.zip (187.8 MB). README's
+download link (releases/tag/v1.0.0) is live for the first time.
+
+Auto-update-on-push is confirmed operational: any push touching Node/**,
+Common/**, Scripts/build-node.ps1, Scripts/publish-release.ps1, or the
+workflow itself re-runs the node gate, rebuilds the zip, and replaces the
+v1.0.0 release/tag in place (same tag, stable download URL). Docs-only
+pushes do not trigger it, by the paths filter's design.
+
+Follow-ups noted:
+- Local-only tags v1.0.0–v1.1.0 (old commits, never pushed) now diverge
+  from the remote v1.0.0; `git fetch` will warn about clobbering until
+  they are deleted locally.
+- The shipped default config.json bakes join_token Jj3L7ewD into the
+  public zip (pre-existing zero-config donor design; prototype posture).
+- The runner still logs Node-20 deprecation warnings for checkout@v4 /
+  setup-uv@v5 (audit follow-up, actions majors bump).
+
+Gates: workflow change only; the release job itself ran the Node pytest +
+ruff gate green on windows-latest, and repo CI is green on 5c2ab94. No
+Python source changed.
