@@ -75,11 +75,15 @@
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
+// Demo default: the public coordinator key. A stored key (typed earlier)
+// wins; clearing the field forgets it and restores the default.
+const DEFAULT_API_KEY = "88888888";
 const keys = {
-  get api(){ return localStorage.getItem("dain_msg_api") || ""; },
+  get api(){ return localStorage.getItem("dain_msg_api") || DEFAULT_API_KEY; },
   set api(v){ localStorage.setItem("dain_msg_api", v); },
 };
 $("apiKey").value = keys.api;
+$("apiKey").placeholder = "X-API-Key (default 88888888)";
 
 const esc = t => String(t ?? "").replace(/[&<>"]/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;" }[c]));
 const log = el => { $("log").appendChild(el); $("log").scrollTop = $("log").scrollHeight; return el; };

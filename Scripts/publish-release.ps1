@@ -20,7 +20,9 @@ param(
 
     [switch]$SkipBuild,
 
-    [switch]$Force
+    [switch]$Force,
+
+    [string]$ZipName = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,7 +36,7 @@ foreach ($cmd in @("gh", "git")) {
     }
 }
 
-$tag = "v$Version"
+$tag = if ($Version -eq "latest") { "latest" } else { "v$Version" }
 Write-Host "== publish DainNode $tag ==" -ForegroundColor Cyan
 
 # ── 1. Update __version__ in __init__.py ──────────────────────────────────
@@ -46,7 +48,9 @@ if (-not $match) {
     exit 1
 }
 $currentVer = $match.Matches[0].Groups[1].Value
-if ($currentVer -ne $Version) {
+# Rolling `latest` never rewrites the package version: it is the agent
+# build version, decoupled from the release tag.
+if ($Version -ne "latest" -and $currentVer -ne $Version) {
     Write-Host "  Updating __init__.py: $currentVer -> $Version"
     $content = Get-Content -LiteralPath $initPy -Raw
     $content = $content -replace '__version__\s*=\s*"[^"]+"', "__version__ = `"$Version`""
@@ -64,14 +68,20 @@ if ($currentVer -ne $Version) {
         [System.IO.File]::WriteAllText($pyproject, $ptContent, $utf8NoBom)
     }
 } else {
-    Write-Host "  __init__.py already at $Version"
+    if ($Version -eq "latest") {
+        Write-Host "  Rolling release: keeping package version $currentVer (tag is floating)"
+    } else {
+        Write-Host "  __init__.py already at $Version"
+    }
 }
 
 # ── 2. Build the zip (unless skipped) ────────────────────────────────────
 if (-not $SkipBuild) {
     Write-Host "`n  Building distribution..."
     $buildScript = Join-Path $PSScriptRoot "build-node.ps1"
-    & powershell -ExecutionPolicy Bypass -File $buildScript
+    $buildArgs = @()
+    if ($ZipName) { $buildArgs += "-ZipName"; $buildArgs += $ZipName }
+    & powershell -ExecutionPolicy Bypass -File $buildScript @buildArgs
     if ($LASTEXITCODE -ne 0) {
         Write-Host "Build failed" -ForegroundColor Red
         exit 1
@@ -80,7 +90,8 @@ if (-not $SkipBuild) {
 
 # Locate the zip
 $buildsDir = Join-Path $root "Builds"
-$zipPath = Join-Path $buildsDir "DainNode-v$Version.zip"
+$zipFileName = if ($ZipName) { $ZipName } else { "DainNode-v$Version.zip" }
+$zipPath = Join-Path $buildsDir $zipFileName
 if (-not (Test-Path -LiteralPath $zipPath)) {
     Write-Host "Expected zip not found: $zipPath" -ForegroundColor Red
     Write-Host "Run without -SkipBuild, or run build-node.ps1 first." -ForegroundColor Yellow

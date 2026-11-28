@@ -2,43 +2,59 @@
 #
 #   irm https://raw.githubusercontent.com/Velmet44/DAIN/main/Scripts/install-node.ps1 | iex
 #
-# Downloads the latest DainNode release, extracts it, writes coord_url +
-# join_token into config.json (prompted), and prints how to run. Re-running
-# updates to the newest build. No admin rights needed.
+# Ensures Scoop, adds the DAIN bucket, installs (or updates) the node, writes
+# coord_url + join_token into the persisted config.json, and prints how to run.
+# Re-running updates to the newest build without losing config or shards.
 [CmdletBinding()]
 param(
-    [string]$Dir = (Join-Path $env:LOCALAPPDATA "DainNode"),
     [string]$CoordUrl = "wss://offset-stephanie-favourites-graduate.trycloudflare.com",
-    [string]$JoinToken = "",
+    [string]$JoinToken = "88888888",
+    [string]$BucketUrl = "https://github.com/Velmet44/scoop-bucket",
     [switch]$Run
 )
 
 $ErrorActionPreference = "Stop"
 
-if (-not $JoinToken) {
-    $JoinToken = Read-Host "Join token (from your coordinator operator)"
-    if (-not $JoinToken) { throw "a join token is required - ask your coordinator operator" }
+function Ensure-Scoop {
+    if (Get-Command scoop -ErrorAction SilentlyContinue) { return }
+    Write-Host "  Installing Scoop (per-user, no admin needed)..."
+    Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+    Invoke-RestMethod get.scoop.sh | Invoke-Expression
+    $env:PATH = "$env:USERPROFILE\scoop\shims;$env:PATH"
+    if (-not (Get-Command scoop -ErrorAction SilentlyContinue)) {
+        throw "scoop install finished but scoop is not on PATH - open a new terminal and re-run"
+    }
 }
 
 Write-Host "== DainNode install ==" -ForegroundColor Cyan
-New-Item -ItemType Directory -Path $Dir -Force | Out-Null
+Ensure-Scoop
 
-$rel = Invoke-RestMethod "https://api.github.com/repos/Velmet44/DAIN/releases/latest"
-$asset = @($rel.assets | Where-Object { $_.name -like "DainNode-*.zip" })[0]
-if (-not $asset) { throw "no DainNode-*.zip asset in the latest release" }
-Write-Host ("  release: {0}  asset: {1} ({2} MB)" -f $rel.tag_name, $asset.name, ([math]::Round($asset.size / 1MB)))
+$hasBucket = scoop bucket list 2>$null | Select-String -Pattern "^dain\s"
+if (-not $hasBucket) {
+    Write-Host "  Adding bucket: $BucketUrl"
+    scoop bucket add dain $BucketUrl
+}
 
-$zip = Join-Path $Dir "_dainnode.zip"
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
-Expand-Archive -LiteralPath $zip -DestinationPath $Dir -Force
-Remove-Item -LiteralPath $zip -Force
+$hasApp = scoop list 2>$null | Select-String -Pattern "^dainnode\s"
+if ($hasApp) {
+    Write-Host "  Updating dainnode..."
+    scoop update dainnode
+} else {
+    Write-Host "  Installing dainnode..."
+    scoop install dainnode
+}
 
-$exe = Get-ChildItem -LiteralPath $Dir -Recurse -Filter "DainNode.exe" | Select-Object -First 1
-if (-not $exe) { throw "DainNode.exe not found after extract" }
+$prefix = (scoop prefix dainnode).Trim()
+if (-not $prefix) { throw "scoop prefix dainnode returned nothing" }
+$exe = Join-Path $prefix "DainNode.exe"
+if (-not (Test-Path -LiteralPath $exe)) { throw "DainNode.exe not found under $prefix" }
 
-# Merge connection settings into the shipped config.json (keeps the
-# zip's other defaults; never bakes a token into a tracked file).
-$cfgPath = Join-Path $exe.DirectoryName "config.json"
+if (-not $JoinToken) {
+    $JoinToken = Read-Host "Join token (from your coordinator operator)"
+    if (-not $JoinToken) { throw "a join token is required" }
+}
+
+$cfgPath = Join-Path $prefix "config.json"
 $cfg = if (Test-Path -LiteralPath $cfgPath) {
     Get-Content -LiteralPath $cfgPath -Raw | ConvertFrom-Json
 } else {
@@ -53,12 +69,13 @@ $cfg | Add-Member -NotePropertyName "join_token" -NotePropertyValue $JoinToken -
 )
 
 Write-Host ""
-Write-Host "  Installed to: $($exe.DirectoryName)" -ForegroundColor Green
-Write-Host "  Coordinator : $CoordUrl"
+Write-Host "  Installed: $exe" -ForegroundColor Green
+Write-Host "  Coordinator: $CoordUrl"
+Write-Host "  Config (kept across updates): $cfgPath"
 Write-Host ""
-Write-Host ("  Run it: & '{0}'" -f $exe.FullName)
-Write-Host "  First run downloads the model (~810 MB) and warms up - leave it running."
+Write-Host "  Run it: dainnode"
+Write-Host "  First run downloads the model and warms up - leave it running."
 Write-Host ""
 if ($Run) {
-    Start-Process -FilePath $exe.FullName -WorkingDirectory $exe.DirectoryName
+    Start-Process -FilePath $exe -WorkingDirectory $prefix
 }

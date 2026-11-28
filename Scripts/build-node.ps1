@@ -14,6 +14,12 @@
 # The onefile exe extracts to %TEMP% at launch, so it is safe in OneDrive or
 # network folders (no directory tree to dehydrate).
 
+param(
+    # Stable zip/dist name for rolling releases (e.g. DainNode-windows-x64).
+    # Empty = legacy versioned name (DainNode-v<version>).
+    [string]$ZipName = ""
+)
+
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot   # repo root
 
@@ -42,7 +48,7 @@ $buildsDir = Join-Path $root "Builds"
 if (-not (Test-Path -LiteralPath $buildsDir)) {
     New-Item -ItemType Directory -Path $buildsDir -Force | Out-Null
 }
-$distName = "DainNode-v$version"
+$distName = if ($ZipName) { [System.IO.Path]::GetFileNameWithoutExtension($ZipName) } else { "DainNode-v$version" }
 $distDir  = Join-Path $buildsDir $distName
 
 if (Test-Path -LiteralPath $distDir) {
