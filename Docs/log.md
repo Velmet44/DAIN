@@ -2171,3 +2171,16 @@ major tag (only full versions like v10.4.0), unlike checkout/setup-node
 which do maintain theirs. Pinned all five setup-uv uses to `v10.4.0`
 (ci.yml ×4, release-node.yml ×1); yamllint clean. Gates: workflow-only
 change; re-push re-runs the full CI + release verification.
+## 2026-11-28 - One-command node installer for the demo
+
+Owner asked for the shortest possible node install for the 2-laptop test.
+New `Scripts/install-node.ps1`: `irm <raw-url> | iex` resolves the latest
+release via the GitHub API (robust to version bumps), downloads +
+extracts to %LOCALAPPDATA%\DainNode, merges coord_url/join_token into the
+shipped config.json (prompted; coord default is the current tunnel URL),
+prints the run command. Verified end-to-end against the live rolling
+release (downloaded 209MB, exe + merged config confirmed). ASCII-only —
+PowerShell 5.1 mangles UTF-8 em-dashes in .ps1 files without a BOM (first
+version failed to parse; fixed). README donate flow now shows the
+one-liner. Gates: installer executed green on this machine; docs line
+reviewed.

@@ -13,10 +13,12 @@ compute to run the model together.
 - **Chat in your browser, instantly** — open the
   [DAIN Web App](https://velmet44.github.io/DAIN/), no install and no signup.
   Enter a coordinator's address in the chat tab and start typing.
-- **Donate your machine as a node** — download the latest
-  [DainNode](https://github.com/Velmet44/DAIN/releases/tag/v1.0.0), enter the join
-  token from your coordinator's operator into `config.json`, run it, and
-  your idle PC helps serve the model alongside everyone else's. That's the
+- **Donate your machine as a node** — one command (Windows PowerShell),
+  then paste the join token from your coordinator's operator:
+  `irm https://raw.githubusercontent.com/Velmet44/DAIN/main/Scripts/install-node.ps1 | iex`
+  (or download the latest
+  [DainNode](https://github.com/Velmet44/DAIN/releases/tag/v1.0.0) manually).
+  Your idle PC helps serve the model alongside everyone else's. That's the
   whole idea: every machine makes the network smarter.
 - **Run an entire cluster on one PC** — gone in one script:
   [Quick start](#quick-start-same-pc-web-interface).
