@@ -29,6 +29,11 @@ function Ensure-Scoop {
 Write-Host "== DainNode install ==" -ForegroundColor Cyan
 Ensure-Scoop
 
+# Refresh Scoop itself + all bucket metadata so the install below always
+# resolves the newest published build (the release is rolling).
+Write-Host "  Refreshing Scoop and buckets..."
+scoop update 2>&1 | Select-Object -Last 1 | Out-Null
+
 $hasBucket = scoop bucket list 2>$null | Select-String -Pattern "^dain\s"
 if (-not $hasBucket) {
     Write-Host "  Adding bucket: $BucketUrl"
