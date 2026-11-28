@@ -7,7 +7,7 @@ name: Release DainNode
 # Node/dain_node/__init__.py keeps the agent build version for the wire
 # protocol; it is decoupled from the release tag.
 #
-# The node is a Windows onefile PyInstaller bundle (torch bundled), so this
+# The node is a Windows onedir PyInstaller bundle (torch bundled), so this
 # job MUST run on a Windows runner — a Linux runner cannot produce it.
 
 on:

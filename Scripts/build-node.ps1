@@ -5,14 +5,16 @@
 # Produces a self-contained folder and zip that users can extract and run:
 #
 #   Builds/DainNode-v0.1.0/
-#     DainNode.exe          (single-file PyInstaller onefile build)
+#     DainNode.exe          (onedir build: exe + _internal/ libs next to it)
 #     config.json           (default settings — user edits this)
 #     shard_cache/          (empty, created by the node on first job)
 #
 #   Builds/DainNode-v0.1.0.zip
 #
-# The onefile exe extracts to %TEMP% at launch, so it is safe in OneDrive or
-# network folders (no directory tree to dehydrate).
+# The onedir layout starts immediately (no %TEMP% extraction step). Do NOT
+# place it under a OneDrive-synced or network folder: thousands of loose
+# library files would all try to sync. The default install location
+# (%LOCALAPPDATA%\DainNode) is unsynced, so the normal install path is safe.
 
 param(
     # Stable zip/dist name for rolling releases (e.g. DainNode-windows-x64).
@@ -42,8 +44,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # ── 3. Assemble distribution folder ──────────────────────────────────────
-# onefile build → a single exe in dist/ (no folder, no _internal tree).
-$distSrc  = Join-Path $root "Node\dist\dain-node.exe"
+# onedir build → a folder in dist/ (exe + _internal tree); onefile build →
+# a single exe in dist/ (no folder). Auto-detect the layout so this script
+# never disagrees with build_exe.ps1's -Mode.
+$distSrcDir  = Join-Path $root "Node\dist\dain-node"
+$distSrcFile = Join-Path $root "Node\dist\dain-node.exe"
 $buildsDir = Join-Path $root "Builds"
 if (-not (Test-Path -LiteralPath $buildsDir)) {
     New-Item -ItemType Directory -Path $buildsDir -Force | Out-Null
@@ -56,7 +61,24 @@ if (Test-Path -LiteralPath $distDir) {
 }
 New-Item -ItemType Directory -Path $distDir -Force | Out-Null
 Write-Host "  Assembling $distDir ..."
-Copy-Item -LiteralPath $distSrc -Destination (Join-Path $distDir "DainNode.exe")
+if ((Test-Path -LiteralPath $distSrcDir) -and (Test-Path -LiteralPath (Join-Path $distSrcDir "dain-node.exe"))) {
+    # onedir: copy the whole folder contents (exe + _internal libs), rename entry exe.
+    Copy-Item -LiteralPath $distSrcDir -Destination $distDir -Recurse -Force
+    $nested = Join-Path $distDir "dain-node"
+    if (Test-Path -LiteralPath $nested) {
+        Get-ChildItem -LiteralPath $nested -Force | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination $distDir -Force
+        }
+        Remove-Item -LiteralPath $nested -Recurse -Force
+    }
+    Rename-Item -LiteralPath (Join-Path $distDir "dain-node.exe") -NewName "DainNode.exe" -Force
+} elseif (Test-Path -LiteralPath $distSrcFile) {
+    # onefile: single exe, no folder.
+    Copy-Item -LiteralPath $distSrcFile -Destination (Join-Path $distDir "DainNode.exe")
+} else {
+    Write-Host "No PyInstaller output found (expected $distSrcDir\\dain-node.exe or $distSrcFile)" -ForegroundColor Red
+    exit 1
+}
 
 # ── 5. Write default config.json ─────────────────────────────────────────
 # coord_url empty = auto-discover the coordinator on the LAN (first run probes
@@ -100,7 +122,7 @@ Write-Host ""
 Write-Host "  Built DainNode v$version" -ForegroundColor Green
 Write-Host "  Zip: $zipPath ($sizeMB MB)"
 Write-Host ""
-Write-Host "  Users: extract the zip and run DainNode.exe (single file + config.json)"
+Write-Host "  Users: extract the zip and run DainNode.exe (exe + _internal/ libs + config.json)"
 Write-Host "         it auto-discovers the coordinator on the LAN (join_token must match);"
 Write-Host "         edit config.json only for remote/WAN use."
 Write-Host ""

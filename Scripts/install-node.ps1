@@ -4,6 +4,7 @@
 #
 # Ensures Scoop, adds the DAIN bucket, installs (or updates) the node, writes
 # coord_url + join_token into the persisted config.json, and prints how to run.
+# The onedir bundle lives in %LOCALAPPDATA% (unsynced — Onedrive-safe).
 # Re-running updates to the newest build without losing config or shards.
 [CmdletBinding()]
 param(

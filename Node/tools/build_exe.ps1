@@ -1,21 +1,22 @@
 # Builds the node agent into a standalone Windows bundle with PyInstaller.
 #
 #   powershell -ExecutionPolicy Bypass -File Node\tools\build_exe.ps1
-#   # optional: -Mode onedir  (folder of exe + libs, faster startup)
+#   # optional: -Mode onefile  (single .exe, extracts ~200MB to %TEMP% first)
 #
-# Output: Node\dist\dain-node.exe             (onefile: single .exe)
-#         Node\dist\dain-node\dain-node.exe   (onedir: folder of exe + libs)
+# Output: Node\dist\dain-node\dain-node.exe   (onedir: folder of exe + libs)
+#         Node\dist\dain-node.exe             (onefile: single .exe)
 #
-# The onefile bundle is fully self-contained (torch, transformers, node agent,
-# shared dain_common package); the target PC needs nothing but the .exe. It is
-# safe to copy into OneDrive-synced or network folders — content is extracted
-# to %TEMP% at launch, so no directory tree gets dehydrated. The single .exe is
-# slower to start than onedir (extracts torch + transformers each launch). No
-# absolute paths are embedded, so the result runs from any location.
+# The onedir bundle is fully self-contained (torch, transformers, node agent,
+# shared dain_common package); the target PC needs nothing but the folder. It
+# starts immediately (no extraction step). Do NOT place it under a
+# OneDrive-synced or network folder: thousands of loose library files would
+# all try to sync (the %LOCALAPPDATA% install location is unsynced, so the
+# default install path is already safe). No absolute paths are embedded, so
+# the result runs from any location.
 
 param(
     [ValidateSet("onedir", "onefile")]
-    [string]$Mode = "onefile"
+    [string]$Mode = "onedir"
 )
 
 $ErrorActionPreference = "Stop"

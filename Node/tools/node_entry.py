@@ -1,9 +1,9 @@
 """PyInstaller entry point for the node agent executable.
 
 Runs the same code as ``python -m dain_node`` but as a standalone .exe so node
-PCs need no Python/uv/git installed. The default onefile build extracts to
-%TEMP% at launch (safe on OneDrive/network folders, at the cost of a slower
-startup with torch/transformers); use -Mode onedir when startup latency matters.
+PCs need no Python/uv/git installed. The default onedir build runs in place
+(no extraction step); use -Mode onefile for a single .exe (extracts to %TEMP%
+at launch, slower startup, but safe on OneDrive/network folders).
 
 usage (set env, then the exe):
     $env:DAIN_COORD_URL="wss://<host>"
