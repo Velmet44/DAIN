@@ -132,8 +132,9 @@ class NodeSettings:
         else:
             legacy = base_dir / "node_state.json"
             default_state = _default_state_path()
-            # Backward compat: keep using an existing legacy state file.
-            legacy_usable = legacy.exists() and not Path(default_state).exists()
+            # Backward compat: keep using an existing legacy state file. Ignore
+            # Scoop-persist junctions/dirs that make the path unwritable.
+            legacy_usable = legacy.is_file() and not Path(default_state).exists()
             state_path = str(legacy) if legacy_usable else default_state
 
         return cls(
