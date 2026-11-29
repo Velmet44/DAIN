@@ -33,7 +33,7 @@ DEFAULT_CONFIG: dict = {
     "heartbeat_s": 5,
     "model": "",
     "cache_dir": "shard_cache",
-    "state_path": "node_state.json",
+    "state_path": "",
     "net_bw_mbps": 100,
     "net_lat_ms": 50,
     "log_json": False,

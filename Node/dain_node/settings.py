@@ -126,16 +126,31 @@ class NodeSettings:
             p = Path(val)
             return str(p if p.is_absolute() else base_dir / p)
 
+        default_state = _default_state_path()
+        legacy = base_dir / "node_state.json"
         explicit_state = config.get("state_path")
         if explicit_state:
-            state_path = _resolve(str(explicit_state), str(base_dir / "node_state.json"))
+            candidate = Path(_resolve(str(explicit_state), str(legacy)))
         else:
-            legacy = base_dir / "node_state.json"
-            default_state = _default_state_path()
-            # Backward compat: keep using an existing legacy state file. Ignore
-            # Scoop-persist junctions/dirs that make the path unwritable.
-            legacy_usable = legacy.is_file() and not Path(default_state).exists()
-            state_path = str(legacy) if legacy_usable else default_state
+            candidate = legacy
+
+        # Backward compat: keep an existing real legacy file unless the new
+        # default already exists. Never use a directory/junction (Scoop persist
+        # can leave node_state.json as a dir/junction, causing PermissionError).
+        if candidate.is_file():
+            state_path = str(candidate) if candidate != Path(default_state) else str(candidate)
+            # Prefer new default if it already exists (migrated install).
+            if candidate == legacy and Path(default_state).is_file():
+                state_path = default_state
+        elif candidate.exists() and not candidate.is_file():
+            # Directory/junction/broken target — never writable as state file.
+            state_path = default_state
+        elif candidate == legacy:
+            # Legacy default path, not an existing regular file: use writable default.
+            state_path = default_state
+        else:
+            # Explicit custom path that doesn't exist yet — respect it.
+            state_path = str(candidate)
 
         return cls(
             coord_url=config.get("coord_url") or "ws://localhost:8000",
